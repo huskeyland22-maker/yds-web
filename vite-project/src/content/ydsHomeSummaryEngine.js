@@ -3,6 +3,8 @@
  * Panic / CCI / DBB 점수를 합산하지 않는다. 엔진·임계값 변경 없음.
  */
 
+import { buildHomeThreeEngineDecision } from "../home/homeThreeEngineDecision.js"
+
 /** Cboe Total Put/Call Ratio로 해석 가능한 범위 (점수식 0.92~1.39 주변). */
 export const PUT_CALL_RATIO_MIN = 0.35
 export const PUT_CALL_RATIO_MAX = 2.5
@@ -15,6 +17,17 @@ export function readFiniteOrNull(value) {
   if (value == null || value === "") return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
+}
+
+/**
+ * 표시·점수 공통 Put/Call 비율 게이트 (÷10 보정 없음).
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+export function isValidPutCallRatio(raw) {
+  const n = readFiniteOrNull(raw)
+  if (n == null) return false
+  return n >= PUT_CALL_RATIO_MIN && n <= PUT_CALL_RATIO_MAX
 }
 
 /**
@@ -39,7 +52,7 @@ export function resolveHomePutCallDisplay(raw) {
       reason: "missing",
     }
   }
-  if (n < PUT_CALL_RATIO_MIN || n > PUT_CALL_RATIO_MAX) {
+  if (!isValidPutCallRatio(n)) {
     return {
       ok: false,
       value: n,
@@ -151,6 +164,7 @@ export function buildHomeCreditSummary(creditModel) {
       cciDisplay: "—",
       cci: null,
       regime: null,
+      regimeDisplay: "—",
       coverageDisplay: "—",
       pitLabel: null,
       statusLabel: null,
@@ -168,6 +182,7 @@ export function buildHomeCreditSummary(creditModel) {
       cciDisplay: "—",
       cci: null,
       regime: null,
+      regimeDisplay: "—",
       coverageDisplay: "—",
       pitLabel: creditModel.pitLabel || null,
       statusLabel: "테스트 시드 · 표시 보류",
@@ -182,6 +197,11 @@ export function buildHomeCreditSummary(creditModel) {
   const coverage = readFiniteOrNull(creditModel.coveragePct ?? creditModel.coverage)
   const coveragePct =
     coverage == null ? null : coverage <= 1 ? Math.round(coverage * 100) : Math.round(coverage)
+  const coverageDomains = readFiniteOrNull(
+    creditModel.coverageDomains ??
+      creditModel.coverage_domains ??
+      creditModel.confidence?.coverage_domains,
+  )
 
   /** @type {string[]} */
   let staleNames = []
@@ -202,16 +222,39 @@ export function buildHomeCreditSummary(creditModel) {
       .filter(Boolean)
   }
 
+  const regime =
+    resolveHomeRegimeLabel(creditModel.regime) ||
+    resolveHomeRegimeLabel(creditModel.regimeLabel) ||
+    null
+  const REGIME_SHORT_KO = {
+    Expansion: "확장",
+    Overheating: "과열",
+    Tightening: "긴축",
+    Crisis: "위기",
+    Recovery: "회복",
+  }
+
   return {
     ready: cci != null || Boolean(creditModel.asOf || creditModel.asOfDate),
     loading: false,
     cciDisplay: cci == null ? "—" : String(Math.round(cci)),
     cci,
-    regime:
-      resolveHomeRegimeLabel(creditModel.regime) ||
-      resolveHomeRegimeLabel(creditModel.regimeLabel) ||
-      null,
-    coverageDisplay: coveragePct == null ? "—" : `${coveragePct}%`,
+    regime,
+    regimeDisplay: (regime && REGIME_SHORT_KO[regime]) || regime || "—",
+    coverageDisplay:
+      coverageDomains != null
+        ? `영역 확보: ${Math.round(coverageDomains)}/3`
+        : coveragePct == null
+          ? "영역 확보: —"
+          : coveragePct === 100
+            ? "영역 확보: 3/3"
+            : `${coveragePct}%`,
+    coverageDomains:
+      coverageDomains != null
+        ? Math.round(coverageDomains)
+        : coveragePct === 100
+          ? 3
+          : null,
     pitLabel: creditModel.pitLabel || creditModel.pitStatus || null,
     statusLabel: creditModel.statusLabel || creditModel.feedStatus || null,
     asOf: homeDayKey(creditModel.asOf || creditModel.asOfDate),
@@ -219,6 +262,22 @@ export function buildHomeCreditSummary(creditModel) {
     hold: Boolean(creditModel.hold) || cci == null,
     testSeedOnly: false,
   }
+}
+
+/**
+ * Prefer price observation day over response generation time.
+ * FREE redaction may keep asOf only under quality.asOfDate.
+ * @param {object | null | undefined} row
+ */
+function pickEtfRowObservationDay(row) {
+  if (!row || typeof row !== "object") return null
+  return (
+    homeDayKey(row.asOfDate) ||
+    homeDayKey(row.asOf) ||
+    homeDayKey(row.date) ||
+    homeDayKey(row.quality?.asOfDate) ||
+    null
+  )
 }
 
 /**
@@ -232,38 +291,69 @@ export function buildHomeEtfDbbSummary(dbbPayload) {
       asOf: null,
       candidateCount: 0,
       watchCount: 0,
+      scoredCount: 0,
+      universeCount: 0,
       topLines: [],
+      statusKind: "NO_DATA",
+      candidateDisplay: "—",
+      watchDisplay: "—",
       message: "데이터 없음",
     }
   }
 
   const rows = Array.isArray(dbbPayload.all) ? dbbPayload.all : []
-  const candidates = rows.filter((row) => row?.ok && Number(row.count) >= 3)
-  const watch = rows.filter((row) => row?.ok && Number(row.count) === 2)
+  const scored = rows.filter((row) => row?.ok)
+  const candidates = scored.filter((row) => Number(row.count) >= 3)
+  const watch = scored.filter((row) => Number(row.count) === 2)
   const topLines = candidates
     .slice()
     .sort((a, b) => Number(b.count) - Number(a.count))
     .slice(0, 3)
     .map((row) => `${row.symbol} ${row.count}/4`)
 
-  const asOf =
-    homeDayKey(dbbPayload.updatedAt) ||
-    homeDayKey(rows.find((r) => r?.asOfDate)?.asOfDate) ||
-    homeDayKey(rows.find((r) => r?.date)?.date)
+  const observationAsOf =
+    pickEtfRowObservationDay(rows.find((r) => pickEtfRowObservationDay(r))) ||
+    homeDayKey(dbbPayload.asOf) ||
+    null
+  const responseAsOf = homeDayKey(dbbPayload.updatedAt)
+  const asOf = observationAsOf || responseAsOf
+
+  /** @type {"SIGNAL"|"WATCH_ONLY"|"UNMET"|"NO_DATA"|"PARTIAL"} */
+  let statusKind = "NO_DATA"
+  let message = "데이터 없음"
+  if (rows.length === 0) {
+    statusKind = "NO_DATA"
+    message = "ETF 목록 없음 · 조회 실패 가능"
+  } else if (scored.length === 0) {
+    statusKind = "PARTIAL"
+    message = `운영 ${rows.length}종 · 점수 산출 실패`
+  } else if (candidates.length > 0) {
+    statusKind = "SIGNAL"
+    message = `후보 ${candidates.length}종 · 관심(2/4) ${watch.length}종 · 운영 ${rows.length}종`
+  } else if (watch.length > 0) {
+    statusKind = "WATCH_ONLY"
+    message = `매수 후보 없음 · 관심(2/4) ${watch.length}종 · 조건 일부만 충족`
+  } else {
+    statusKind = "UNMET"
+    message = `조건 미충족 · 후보 0 · 관심 0 · 운영 ${rows.length}종 계산됨`
+  }
 
   return {
     ready: true,
     loading: false,
     asOf,
+    observationAsOf,
+    responseAsOf,
+    source: dbbPayload.source || null,
     candidateCount: candidates.length,
     watchCount: watch.length,
+    scoredCount: scored.length,
+    universeCount: rows.length,
     topLines,
-    message:
-      candidates.length > 0
-        ? `후보 ${candidates.length}종 · 관심(2/4) ${watch.length}종`
-        : watch.length > 0
-          ? `매수 후보 없음 · 관심(2/4) ${watch.length}종`
-          : "매수 후보 없음",
+    statusKind,
+    candidateDisplay: String(candidates.length),
+    watchDisplay: String(watch.length),
+    message,
   }
 }
 
@@ -277,35 +367,51 @@ export function buildHomeEquityDbbSummary(equityPayload) {
       loading: false,
       asOf: null,
       universeCount: 0,
+      statusKind: "NO_DATA",
       message: "데이터 없음",
     }
   }
 
   const universe = Array.isArray(equityPayload.universe) ? equityPayload.universe : []
   const asOf =
+    homeDayKey(equityPayload.view?.asOf) ||
     homeDayKey(equityPayload.asOf) ||
-    homeDayKey(equityPayload.updatedAt) ||
-    homeDayKey(equityPayload.view?.asOf)
+    homeDayKey(equityPayload.updatedAt)
 
   const view = equityPayload.view
   const score = readFiniteOrNull(view?.score)
   const symbol = view?.symbol || null
+  const viewOk = Boolean(view?.ok)
 
-  let message = "워치리스트 확인"
-  if (universe.length > 0) {
-    message = `워치리스트 ${universe.length}종`
-  }
-  if (symbol && score != null && view?.ok) {
-    message = `${message} · 선택 ${symbol} ${score}/4`
+  /** @type {"SIGNAL"|"UNMET"|"NO_DATA"|"PARTIAL"} */
+  let statusKind = "NO_DATA"
+  let message = "운영 워치 확인"
+
+  if (universe.length === 0 && !viewOk) {
+    statusKind = "NO_DATA"
+    message = equityPayload.message ? String(equityPayload.message) : "데이터 없음"
+  } else if (!viewOk && symbol) {
+    statusKind = "PARTIAL"
+    message = `운영 워치 ${universe.length}종 · ${symbol} 데이터 준비 중`
+  } else if (viewOk && score != null) {
+    statusKind = score >= 3 ? "SIGNAL" : score === 2 ? "SIGNAL" : "UNMET"
+    const unmetNote = score === 0 ? " · 조건 미충족" : score < 3 ? " · 관심 미만" : ""
+    message = `운영 워치 ${universe.length}종 · 샘플 ${symbol} ${score}/4${unmetNote}`
+  } else if (universe.length > 0) {
+    statusKind = "PARTIAL"
+    message = `운영 워치 ${universe.length}종`
   } else if (equityPayload.message) {
     message = String(equityPayload.message)
   }
 
   return {
-    ready: Boolean(equityPayload.ok) || universe.length > 0,
+    ready: Boolean(equityPayload.ok) || universe.length > 0 || viewOk,
     loading: false,
     asOf,
     universeCount: universe.length,
+    sampleSymbol: symbol,
+    sampleScore: score,
+    statusKind,
     message,
   }
 }
@@ -323,67 +429,56 @@ export function buildHomeEquityDbbSummary(equityPayload) {
 export function buildHomeJudgmentNarrative(parts) {
   const fear = parts?.fear
   const credit = parts?.credit
+  const etf = parts?.etf
+  const equity = parts?.equity
+  const coreRisk = parts?.coreRisk
+  const panicScore = parts?.panicScore
   const fearAsOf = homeDayKey(parts?.fearAsOf ?? fear?.asOf)
   const creditAsOf = homeDayKey(parts?.creditAsOf ?? credit?.asOf)
-  const today = homeDayKey(parts?.today)
 
   const fearReady = Boolean(
     fear && (!fear.vix?.missing || !fear.cnn?.missing || fear.putCall?.ok),
   )
-  const creditReady = Boolean(credit && credit.cci != null && !credit.testSeedOnly)
-  const creditHold = Boolean(credit?.hold) || !creditReady
+  const rCore =
+    coreRisk?.R_core != null && Number.isFinite(Number(coreRisk.R_core))
+      ? Number(coreRisk.R_core)
+      : null
+  const creditReady = Boolean(
+    (rCore != null || (credit && credit.cci != null)) && !credit?.testSeedOnly,
+  )
   const creditStale = Boolean(credit?.staleNames?.length)
 
+  /** Task 175: three-engine narrative — no score averaging */
+  const decision =
+    parts?.threeEngineDecision ||
+    buildHomeThreeEngineDecision({
+      coreRisk,
+      panicScore,
+      panicQualityStatus: parts?.panicQualityStatus ?? null,
+      fear,
+      etf,
+      equity,
+    })
+
   /** @type {string[]} */
-  const lines = []
-
-  if (fearReady) {
-    lines.push("시장 공포 지표를 확인할 수 있습니다. 상세 수치는 아래 시장 공포에서 봅니다.")
-  } else {
-    lines.push("시장 공포 핵심 지표가 부족해 이 축의 판단을 유보합니다.")
-  }
-
-  if (creditReady) {
-    const bits = ["신용 사이클(License-safe) 관측이 있습니다"]
-    if (credit.pitLabel) bits.push(String(credit.pitLabel))
-    if (creditStale) bits.push("일부 채널 STALE")
-    if (creditHold) bits.push("해석 보류 상태")
-    lines.push(`${bits.join(" · ")}. Panic·DBB와 점수를 합산하지 않습니다.`)
-  } else if (credit?.testSeedOnly) {
-    lines.push("신용 사이클은 테스트 시드만 있어 시장 관측으로 표시하지 않습니다.")
-  } else if (credit?.loading) {
-    lines.push("신용 사이클 데이터를 불러오는 중입니다.")
-  } else {
-    lines.push("신용 사이클을 아직 확정할 수 없어 이 축의 판단을 유보합니다.")
-  }
+  const lines = decision?.lines?.length ? [...decision.lines] : []
 
   if (fearAsOf && creditAsOf && fearAsOf !== creditAsOf) {
     lines.push(
-      `공포 기준일 ${fearAsOf}, 신용 기준일 ${creditAsOf}로 시점이 다릅니다. 최신 업데이트를 확인해 주세요.`,
+      `일부 데이터의 기준일이 달라 최신 업데이트를 확인해 주세요. (공포 ${fearAsOf} · 신용 ${creditAsOf})`,
     )
-  } else if (fearAsOf || creditAsOf) {
-    const asOf = fearAsOf || creditAsOf
-    const delayed = today && asOf && asOf < today
-    lines.push(
-      delayed
-        ? `데이터 기준일 ${asOf} · 오늘(${today}) 대비 지연이 있습니다.`
-        : `데이터 기준일 ${asOf} 기준으로 축별 상태를 확인하세요.`,
-    )
-  } else {
-    lines.push("축별 기준일을 아직 확정하지 못했습니다.")
+  } else if (creditStale) {
+    lines.push("일부 신용 채널이 STALE입니다. 최신 업데이트를 확인해 주세요.")
   }
 
-  const deferred = !fearReady || !creditReady
-  let headline
-  if (!fearReady && !creditReady) {
-    headline = "현재 데이터만으로 종합 판단하기 어렵습니다."
-  } else if (deferred) {
-    headline = "일부 축 데이터가 부족해 종합 판단을 유보합니다."
-  } else if (fearAsOf && creditAsOf && fearAsOf !== creditAsOf) {
-    headline = "일부 데이터의 기준일이 다르므로 최신 업데이트를 확인해 주세요."
-  } else {
-    headline = "시장 공포 지표와 신용 사이클을 각각 확인할 수 있습니다."
-  }
+  const deferred = !fearReady && !creditReady
+  const headline =
+    decision?.headline ||
+    (deferred
+      ? "시장 위험 데이터가 부족해 종합 판단을 보류합니다."
+      : fearAsOf && creditAsOf && fearAsOf !== creditAsOf
+        ? "일부 데이터의 기준일이 달라 최신 업데이트를 확인해 주세요."
+        : "CORE·Panic·DBB를 각각 확인해 주세요. 점수를 합산하지 않습니다.")
 
   return {
     deferred,
@@ -391,8 +486,15 @@ export function buildHomeJudgmentNarrative(parts) {
     creditReady,
     fearAsOf,
     creditAsOf,
-    lines,
+    lines: lines.slice(0, 3),
     headline,
+    guidance: decision?.guidance || null,
+    trust: decision?.trust || {
+      combined_score: null,
+      score_averaging: false,
+      dbb_offsets_risk: false,
+    },
+    threeEngine: decision,
   }
 }
 
@@ -407,8 +509,9 @@ export function buildHomeJudgmentNarrative(parts) {
 export function buildHomeHeaderAsOfLabel(input) {
   const fearAsOf = homeDayKey(input?.fearAsOf)
   const creditAsOf = homeDayKey(input?.creditAsOf)
+  const etfAsOf = homeDayKey(input?.etfAsOf)
   const today = homeDayKey(input?.today)
-  const latest = pickHomeHeaderAsOf([fearAsOf, creditAsOf])
+  const latest = pickHomeHeaderAsOf([fearAsOf, creditAsOf, etfAsOf])
 
   if (!latest) {
     return {
