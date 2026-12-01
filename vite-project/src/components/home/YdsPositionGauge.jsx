@@ -96,10 +96,16 @@ export default function YdsPositionGauge({
           ) : (
             <>
               <p className="yds-pos-gauge__score yds-pos-gauge__score--empty">
-                <span className="yds-pos-gauge__score-num">—</span>
+                <span className="yds-pos-gauge__score-num">
+                  {model?.loading
+                    ? "…"
+                    : model?.emptyScoreDisplay || model?.emptyLabel || "—"}
+                </span>
               </p>
               <p className="yds-pos-gauge__stage yds-pos-gauge__stage--empty">
-                {model?.loading ? "불러오는 중…" : model?.emptyLabel || "데이터 연결 대기"}
+                {model?.loading
+                  ? "불러오는 중…"
+                  : model?.emptyStageLabel || model?.emptyLabel || "데이터 연결 대기"}
               </p>
             </>
           )}
