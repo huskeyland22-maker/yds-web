@@ -89,12 +89,28 @@
   letter-spacing: 0;
 }
 
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-panic-center__role {
+  margin: 0.15rem 0 0.35rem;
+  color: var(--yds-text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
 .app-shell-host.yds-theme-premium .yds-market-analysis .yds-panic-center__asof {
   color: var(--yds-text-muted);
   font-weight: 600;
   font-size: 0.75rem;
   line-height: 1.35;
   letter-spacing: 0;
+}
+
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-panic-center__credit-ref--link-only {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--yds-border) 80%, transparent);
+  background: color-mix(in srgb, var(--yds-bg-muted) 70%, transparent);
 }
 
 .app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state {
@@ -112,12 +128,21 @@
   line-height: 1.4;
 }
 
-.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-live {
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-live,
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-fresh {
   color: var(--yds-signal-up);
   background: color-mix(in srgb, var(--yds-signal-up) 16%, transparent);
   border-color: color-mix(in srgb, var(--yds-signal-up) 45%, transparent);
 }
 
+/* Ops token: waiting/delayed chips — supports session freshness strip (PORT-2 labels). */
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-waiting {
+  color: var(--yds-text-secondary);
+  background: color-mix(in srgb, var(--yds-text-secondary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--yds-text-secondary) 40%, transparent);
+}
+
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-delayed,
 .app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-stale {
   color: var(--yds-signal-caution);
   background: color-mix(in srgb, var(--yds-signal-caution) 16%, transparent);
@@ -128,6 +153,24 @@
   color: var(--yds-signal-warn);
   background: color-mix(in srgb, var(--yds-signal-warn) 16%, transparent);
   border-color: color-mix(in srgb, var(--yds-signal-warn) 45%, transparent);
+}
+
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-missing,
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-unknown,
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-blocked-missing-input,
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-data-state.is-blocked-untrusted {
+  color: #fecaca;
+  background: color-mix(in srgb, #ef4444 16%, transparent);
+  border-color: color-mix(in srgb, #ef4444 45%, transparent);
+}
+
+.app-shell-host.yds-theme-premium .yds-market-analysis .yds-panic-center__session-freshness {
+  margin: 0.2rem 0 0;
+  color: var(--yds-text-muted);
+  font-weight: 600;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
 
 .app-shell-host.yds-theme-premium .yds-market-analysis .yds-panic-center__metric-label {

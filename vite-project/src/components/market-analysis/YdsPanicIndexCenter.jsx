@@ -5,24 +5,25 @@ import { buildPanicCenterVisibility } from "../../content/ydsMarketAnalysisProGa
 import { resolvePanicBottomDcaSignal } from "../../utils/panicBottomDcaSignal.js"
 import {
   buildPanicScoreV2Breakdown,
-  getPanicScoreV2,
   PANIC_INDEX_STAGE_BANDS,
   resolvePanicIndexStatus,
 } from "../../utils/tradingScores.js"
+import { resolveOfficialPanicScore } from "../../panic/panicOfficialScore.js"
 import YdsProFeatureGate from "./YdsProFeatureGate.jsx"
 import YdsAiMarketBriefing from "./YdsAiMarketBriefing.jsx"
 import { formatMarketBasisKst } from "../../utils/marketTimestamp.js"
 import {
   classifyMetricState,
-  classifyPanicScoreState,
+  describePanicScorePresentation,
   hasConfirmedCollection,
   isPlaceholderUpdatedAt,
   isSeedMetricValue,
   isSeedSnapshot,
   panicAsOfDate,
-  panicFreshnessNotice,
+  PANIC_ROLE_LINE,
   readFiniteMetric,
 } from "../../utils/panicDataFreshness.js"
+import { evaluatePanicCoreSessionFreshness } from "../../utils/panicCoreSessionFreshness.js"
 
 /** @param {number | null | undefined} n @param {number} [digits] */
 function fmtNum(n, digits = 2) {
@@ -38,12 +39,6 @@ const PANIC_CORE_METRICS = [
   { id: "vix", label: "VIX", keys: ["vix"], digits: 1, delta: "pct" },
   { id: "cnn", label: "CNN Fear & Greed", keys: ["fearGreed"], digits: 0, delta: "pct" },
   { id: "putCall", label: "Put/Call Ratio", keys: ["putCall"], digits: 2, delta: "pct" },
-]
-
-/** HY·BBB는 Credit Cycle 영역. Panic 점수에 넣지 않고 참고만 표시. */
-const CREDIT_CYCLE_REF_METRICS = [
-  { id: "highYield", label: "HY 스프레드", keys: ["highYield", "hyOas"], digits: 2, delta: "bp" },
-  { id: "bbb", label: "BBB 스프레드", keys: ["bbbSpread", "bbb", "bbbOas"], digits: 2, delta: "bp" },
 ]
 
 /**
@@ -211,13 +206,22 @@ export default function YdsPanicIndexCenter({
     () => buildPanicCenterVisibility(detailAccess === true),
     [detailAccess],
   )
-  const score = useMemo(() => getPanicScoreV2(panicData), [panicData])
+  const score = useMemo(() => resolveOfficialPanicScore(panicData), [panicData])
   const status = useMemo(() => resolvePanicIndexStatus(score), [score])
   const dcaSignal = useMemo(() => resolvePanicBottomDcaSignal(score), [score])
   const breakdown = useMemo(() => buildPanicScoreV2Breakdown(panicData), [panicData])
 
   const asOfDate = panicAsOfDate(panicData)
-  const scoreDataState = useMemo(() => classifyPanicScoreState(panicData), [panicData])
+  const presentation = useMemo(
+    () => describePanicScorePresentation(panicData, score),
+    [panicData, score],
+  )
+  /** Session freshness metadata — independent of official score chip/gauge. */
+  const sessionFreshness = useMemo(
+    () => evaluatePanicCoreSessionFreshness(panicData),
+    [panicData],
+  )
+  const scoreDataState = presentation.dataState
   const collectionIso =
     hasConfirmedCollection(panicData) && !isPlaceholderUpdatedAt(panicData)
       ? panicData?.updatedAt ?? panicData?.updated_at ?? null
@@ -229,12 +233,14 @@ export default function YdsPanicIndexCenter({
     () => PANIC_CORE_METRICS.map((def) => buildRiskCard(def, panicData, historyRows)),
     [panicData, historyRows],
   )
-  const creditRefCards = useMemo(
-    () => CREDIT_CYCLE_REF_METRICS.map((def) => buildRiskCard(def, panicData, historyRows)),
-    [panicData, historyRows],
-  )
   const keyPoints = metricCards.filter((card) => card.delta && !card.missing).slice(0, 3)
-  const gaugeDeg = markerPct != null ? Math.round((markerPct / 100) * 180) : 0
+  const gaugeDeg = markerPct != null ? Math.round((markerPct / 100) * 180) : null
+  const chipClass = String(presentation.chip || scoreDataState)
+    .toLowerCase()
+    .replace(/_/g, "-")
+  const freshnessChipClass = String(sessionFreshness.label || "UNKNOWN")
+    .toLowerCase()
+    .replace(/_/g, "-")
 
   return (
     <article
@@ -242,16 +248,33 @@ export default function YdsPanicIndexCenter({
         .filter(Boolean)
         .join(" ")}
       aria-label="Panic Index"
+      data-score-status={presentation.scoreStatus}
+      data-session-freshness={sessionFreshness.label}
+      data-session-phase={sessionFreshness.sessionPhase || ""}
     >
       <header className="yds-panic-center__hero">
         <div className="yds-panic-center__hero-card">
           <div className="yds-panic-center__hero-top">
-            <p className="yds-panic-center__label">시장 위험 지수</p>
+            <p className="yds-panic-center__label">Panic 시장 공포 지수</p>
+            <p className="yds-panic-center__role">{PANIC_ROLE_LINE}</p>
             <p className="yds-panic-center__asof">
-              <span className={`yds-data-state is-${scoreDataState.toLowerCase()}`}>{scoreDataState}</span>
-              {asOfDate ? ` 기준일 ${asOfDate}` : " 기준일 없음"}
+              <span className={`yds-data-state is-${chipClass}`}>{presentation.chip}</span>
+              {asOfDate ? ` 관측 ${asOfDate}` : " 관측일 없음"}
               {collectionLabel ? ` · 수집 ${collectionLabel}` : " · 수집 시각 없음"}
-              {scoreDataState === "LIVE" ? null : ` · ${panicFreshnessNotice(scoreDataState)}`}
+              {` · ${presentation.headline}`}
+            </p>
+            <p
+              className="yds-panic-center__session-freshness"
+              data-testid="panic-session-freshness"
+              aria-label="미국장 세션 신선도"
+            >
+              <span className={`yds-data-state is-${freshnessChipClass}`}>
+                {sessionFreshness.labelKo}
+              </span>
+              {` · ${sessionFreshness.sessionLabelKo}`}
+              {sessionFreshness.observationDate
+                ? ` · 데이터 기준일 ${sessionFreshness.observationDate}`
+                : " · 데이터 기준일 없음"}
             </p>
           </div>
 
@@ -259,20 +282,22 @@ export default function YdsPanicIndexCenter({
             className={[
               "yds-panic-center__hero-body",
               "yds-panic-center__hero-body--desk",
-              score == null ? "is-empty" : "",
+              presentation.emptyGauge ? "is-empty" : "",
             ]
               .filter(Boolean)
               .join(" ")}
           >
             <div
-              className={["yds-panic-center__gauge", score == null ? "is-empty" : ""]
+              className={["yds-panic-center__gauge", presentation.emptyGauge ? "is-empty" : ""]
                 .filter(Boolean)
                 .join(" ")}
-              style={{ "--yds-gauge-deg": `${gaugeDeg}deg` }}
+              style={
+                gaugeDeg != null ? { "--yds-gauge-deg": `${gaugeDeg}deg` } : undefined
+              }
               aria-label={
                 score != null && status
                   ? `Panic Index ${score}점 · ${status.label}`
-                  : "Panic Index 미측정"
+                  : `Panic Index ${presentation.scoreStatus}`
               }
             >
               <div className="yds-panic-center__gauge-arc" aria-hidden />
@@ -317,8 +342,14 @@ export default function YdsPanicIndexCenter({
                       —
                       <span className="yds-panic-center__score-den">/100</span>
                     </p>
-                    <p className="yds-panic-center__stage yds-panic-center__stage--empty">미측정</p>
-                    <p className="yds-panic-center__stage-range">실수집 점수 없음</p>
+                    <p className="yds-panic-center__stage yds-panic-center__stage--empty">
+                      {presentation.scoreStatus === "BLOCKED_MISSING_INPUT"
+                        ? "입력 누락"
+                        : presentation.scoreStatus === "DEGRADED"
+                          ? "제한적 참고"
+                          : "점수 null"}
+                    </p>
+                    <p className="yds-panic-center__stage-range">{presentation.chip}</p>
                   </>
                 )}
               </div>
@@ -344,13 +375,11 @@ export default function YdsPanicIndexCenter({
                 </p>
               ) : (
                 <p className="yds-panic-center__stage-pill yds-panic-center__stage-pill--empty">
-                  데이터 없음
+                  {presentation.headline}
                 </p>
               )}
               <p className="yds-panic-center__lede">
-                {score != null && status?.blurb
-                  ? status.blurb
-                  : "실제 수집된 VIX · CNN · Put/Call이 없어 점수를 계산하지 않았습니다. 시드 이력은 점수에 쓰지 않습니다."}
+                {score != null && status?.blurb ? status.blurb : presentation.detail}
               </p>
               {dcaSignal ? (
                 <YdsProFeatureGate
@@ -495,31 +524,12 @@ export default function YdsPanicIndexCenter({
               )
             })}
           </div>
-          <div className="yds-panic-center__credit-ref" aria-label="신용 사이클 참고 지표">
+          <div className="yds-panic-center__credit-ref yds-panic-center__credit-ref--link-only" aria-label="신용 사이클 안내">
             <p className="yds-panic-center__credit-ref-title">
-              신용 참고 · Panic 점수 미포함 ·{" "}
-              <Link to="/credit-cycle">신용 사이클</Link>
+              HY/BBB 스프레드는 Panic 입력이 아닙니다. 중장기 신용위험은{" "}
+              <Link to="/credit-cycle">CORE 신용 사이클</Link>
+              에서 확인하세요.
             </p>
-            <div className="yds-panic-center__metric-grid yds-panic-center__metric-grid--credit">
-              {creditRefCards.map((card) => {
-                const dataState = classifyMetricState(panicData, card.id)
-                return (
-                  <div key={card.id} className="yds-panic-center__metric-card is-credit-ref">
-                    <p className="yds-panic-center__metric-label">
-                      {card.label}
-                      <span className={`yds-data-state is-${dataState.toLowerCase()}`}>{dataState}</span>
-                    </p>
-                    <p className="yds-panic-center__metric-value font-mono tabular-nums">
-                      {card.value ?? "—"}
-                    </p>
-                    {card.tone ? <p className="yds-panic-center__metric-tone">{card.tone}</p> : null}
-                    {card.missing ? (
-                      <p className="yds-panic-center__metric-tone">{missingMetricLabel(card.id)}</p>
-                    ) : null}
-                  </div>
-                )
-              })}
-            </div>
           </div>
         </div>
       </header>
@@ -544,7 +554,7 @@ export default function YdsPanicIndexCenter({
         <div className="yds-panic-center__block-head">
           <h3 className="yds-panic-center__block-label">FEAR SCALE</h3>
           {score == null ? (
-            <p className="yds-panic-center__block-status">미측정</p>
+            <p className="yds-panic-center__block-status">{presentation.scoreStatus}</p>
           ) : status ? (
             <p className="yds-panic-center__block-status is-live">
               현재 {status.label} · {score}/100
@@ -553,7 +563,7 @@ export default function YdsPanicIndexCenter({
         </div>
         {score == null ? (
           <p className="yds-panic-center__empty-note" role="status">
-            실수집 Panic Index가 없어 현재 위치를 표시하지 않습니다. 구간 정의만 참고용으로 보여 줍니다.
+            {presentation.detail} 게이지·마커는 점수가 null일 때 표시하지 않습니다.
           </p>
         ) : null}
         <div className="yds-panic-center__fear-scale" role="list">
