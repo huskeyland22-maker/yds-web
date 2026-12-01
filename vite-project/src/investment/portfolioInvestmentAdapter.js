@@ -43,12 +43,10 @@ export function buildPortfolioInvestmentSummary({
     const key = String(row.ticker || row.symbol || row.id || "").toUpperCase()
     const sym = bySym.get(key)
     const price = finite(row.currentPrice)
-    // V5 may surface 0 when quote map is empty — treat non-positive as missing (no invented mark).
-    const hasQuote =
-      map instanceof Map &&
-      (map.has(key) ||
-        [...map.keys()].some((k) => String(k).toUpperCase() === key))
-    const hasPrice = hasQuote && price != null && price > 0
+    // V5 leaves currentPrice null when no usable quote (cost fallback must not invent a mark).
+    // Production quoteMap is keyed by lot.id; do not require ticker-key presence here.
+    // Non-positive prices stay missing so a literal 0 is never shown as mark-to-market.
+    const hasPrice = price != null && price > 0
     return {
       ticker: key,
       name: row.name || key,
