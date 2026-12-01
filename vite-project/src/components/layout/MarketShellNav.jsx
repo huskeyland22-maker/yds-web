@@ -1,15 +1,44 @@
-import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import {
+  SHELL_NAV_DOCK,
   SHELL_NAV_MAIN,
   shellNavItemIsActive,
-  shellNavMainContainsPath,
 } from "../../content/ydsShellNavConfig.js"
 
+const NAV_ICONS = {
+  home: "⌂",
+  credit: "◇",
+  buy: "◎",
+  research: "▣",
+  insight: "✦",
+  report: "☰",
+  crown: "♛",
+  portfolio: "◐",
+  settings: "⚙",
+}
+
 /**
- * @param {{ item: import("../../content/ydsShellNavConfig.js").ShellNavItem, onNavigate?: () => void, badge?: number }} props
+ * @param {{ icon?: string, className?: string }} props
  */
-function NavItem({ item, onNavigate, badge = 0, statusLabel = "" }) {
+export function ShellNavIcon({ icon, className = "" }) {
+  const glyph = NAV_ICONS[icon] || "•"
+  return (
+    <span className={["yds-market-nav__icon", className].filter(Boolean).join(" ")} aria-hidden>
+      {glyph}
+    </span>
+  )
+}
+
+/**
+ * Optional status chip from nav config (e.g. non-CORE preview labels).
+ * Do not pass Ops "준비 중" onto live credit-cycle — CORE is shipping on probe.
+ * @param {{
+ *   item: import("../../content/ydsShellNavConfig.js").ShellNavItem
+ *   onNavigate?: () => void
+ *   statusLabel?: string
+ * }} props
+ */
+function NavItem({ item, onNavigate, statusLabel = "" }) {
   const location = useLocation()
   const active = shellNavItemIsActive(item, location)
   const status = typeof statusLabel === "string" ? statusLabel.trim() : ""
@@ -18,9 +47,7 @@ function NavItem({ item, onNavigate, badge = 0, statusLabel = "" }) {
       to={item.path}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      aria-label={
-        item.englishLabel ? `${item.label} (${item.englishLabel})` : undefined
-      }
+      aria-label={item.englishLabel ? `${item.label} (${item.englishLabel})` : undefined}
       title={item.englishLabel || undefined}
       className={[
         "yds-market-nav__link",
@@ -30,15 +57,78 @@ function NavItem({ item, onNavigate, badge = 0, statusLabel = "" }) {
       ]
         .filter(Boolean)
         .join(" ")}
+      data-nav-id={item.id}
     >
-      <span>{item.label}</span>
+      <ShellNavIcon icon={item.icon} />
+      <span className="yds-market-nav__label">{item.label}</span>
       {status ? (
         <span className="yds-market-nav__status" data-testid={`nav-status-${item.id}`}>
           {status}
         </span>
       ) : null}
-      {badge > 0 ? <em>{badge}</em> : null}
     </Link>
+  )
+}
+
+/**
+ * 하단 PRO · 설정 (공통)
+ * @param {{
+ *   onNavigate?: () => void
+ *   onOpenAccountSettings?: () => void
+ *   onOpenInputPanel?: () => void
+ *   inputLabel?: string
+ * }} props
+ */
+export function MarketShellDockActions({
+  onNavigate,
+  onOpenAccountSettings,
+  onOpenInputPanel,
+  inputLabel = "AI 리포트 입력",
+}) {
+  const openAccount = () => {
+    onNavigate?.()
+    onOpenAccountSettings?.()
+  }
+
+  return (
+    <div className="yds-market-nav__dock-actions" aria-label="계정 및 설정">
+      {SHELL_NAV_DOCK.map((entry) => (
+        <button
+          key={entry.id}
+          type="button"
+          className={[
+            "yds-market-nav__dock-btn",
+            entry.action === "pro" ? "is-pro" : null,
+            entry.action === "settings" ? "is-settings" : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-nav-id={entry.id}
+          onClick={openAccount}
+          title={
+            entry.action === "pro"
+              ? "계정에서 PRO 플랜 상태를 확인합니다"
+              : "계정 설정을 엽니다"
+          }
+        >
+          <ShellNavIcon icon={entry.icon} className={entry.action === "pro" ? "is-gold" : ""} />
+          <span className="yds-market-nav__label">{entry.label}</span>
+        </button>
+      ))}
+
+      {onOpenInputPanel ? (
+        <button
+          type="button"
+          className="yds-sidebar-metric-input-btn"
+          onClick={() => {
+            onNavigate?.()
+            onOpenInputPanel()
+          }}
+        >
+          {inputLabel}
+        </button>
+      ) : null}
+    </div>
   )
 }
 
@@ -52,143 +142,28 @@ function NavItem({ item, onNavigate, badge = 0, statusLabel = "" }) {
  *   accountPanel?: import("react").ReactNode
  * }} props
  */
-export default function MarketShellNav({
-  onNavigate,
-  pickAlertUnread = 0,
-  onOpenAccountSettings,
-  onOpenInputPanel,
-  inputLabel = "AI 리포트 입력",
-  accountPanel = null,
-}) {
-  const location = useLocation()
-  const strategyMain = SHELL_NAV_MAIN.find((entry) => entry.id === "adjustment-strategy")
-  const moreMain = SHELL_NAV_MAIN.find((entry) => entry.id === "more")
-  const strategyHasPage = strategyMain ? shellNavMainContainsPath(strategyMain, location) : false
-  const moreHasPage = moreMain ? shellNavMainContainsPath(moreMain, location) : false
-
-  const [strategyOpen, setStrategyOpen] = useState(strategyHasPage)
-  const [moreOpen, setMoreOpen] = useState(moreHasPage)
-
-  useEffect(() => {
-    if (strategyHasPage) setStrategyOpen(true)
-  }, [strategyHasPage])
-
-  useEffect(() => {
-    if (moreHasPage) setMoreOpen(true)
-  }, [moreHasPage])
-
-  const openAccount = () => {
-    onNavigate?.()
-    onOpenAccountSettings?.()
-  }
-
+export default function MarketShellNav({ onNavigate }) {
   return (
-    <nav className="yds-market-nav" aria-label="YDS 메뉴">
-      {SHELL_NAV_MAIN.map((main) => {
-        if (main.kind === "link") {
-          return (
-            <section key={main.id} className="yds-market-nav__group yds-market-nav__group--main-link">
-              <NavItem
-                item={{
-                  id: main.id,
-                  label: main.label,
-                  path: main.path,
-                  emphasis: main.emphasis,
-                  matchPaths: main.matchPaths,
-                  englishLabel: main.englishLabel,
-                }}
-                statusLabel={main.statusLabel || ""}
-                onNavigate={onNavigate}
-              />
-            </section>
-          )
-        }
-
-        if (main.kind === "tree") {
-          return (
-            <section key={main.id} className="yds-market-nav__group">
-              <p className="yds-market-nav__main-title">
-                <span className="yds-market-nav__kicker">{main.label}</span>
-              </p>
-              <div className="yds-market-nav__children">
-                {(main.items ?? []).map((item) => (
-                  <NavItem key={item.id} item={item} onNavigate={onNavigate} />
-                ))}
-              </div>
-            </section>
-          )
-        }
-
-        if (main.id === "adjustment-strategy") {
-          return (
-            <details
-              key={main.id}
-              className="yds-market-nav__group yds-market-nav__accordion yds-market-nav__accordion--strategy"
-              open={strategyOpen}
-              onToggle={(event) => {
-                const next = event.currentTarget.open
-                setStrategyOpen((prev) => (prev === next ? prev : next))
+    <nav className="yds-market-nav yds-market-nav--unified" aria-label="YDS 메뉴">
+      <div className="yds-market-nav__primary" role="list">
+        {SHELL_NAV_MAIN.map((main) => (
+          <div key={main.id} className="yds-market-nav__group yds-market-nav__group--main-link" role="listitem">
+            <NavItem
+              item={{
+                id: main.id,
+                label: main.label,
+                path: main.path,
+                emphasis: main.emphasis,
+                matchPaths: main.matchPaths,
+                englishLabel: main.englishLabel,
+                icon: main.icon,
               }}
-            >
-              <summary className="yds-market-nav__kicker">{main.label}</summary>
-              <div className="yds-market-nav__accordion-body">
-                {(main.sections ?? []).map((section) => (
-                  <div key={section.id} className="yds-market-nav__method">
-                    <p className="yds-market-nav__method-label">{section.label}</p>
-                    <div className="yds-market-nav__children">
-                      {section.items.map((item) => (
-                        <NavItem key={item.id} item={item} onNavigate={onNavigate} />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </details>
-          )
-        }
-
-        return (
-          <details
-            key={main.id}
-            className="yds-market-nav__group yds-market-nav__accordion yds-market-nav__accordion--more"
-            open={moreOpen}
-            onToggle={(event) => {
-              const next = event.currentTarget.open
-              setMoreOpen((prev) => (prev === next ? prev : next))
-            }}
-          >
-            <summary className="yds-market-nav__kicker">{main.label}</summary>
-            <div className="yds-market-nav__accordion-body yds-market-nav__children">
-              {(main.items ?? []).map((item) => (
-                <NavItem
-                  key={item.id}
-                  item={item}
-                  onNavigate={onNavigate}
-                  badge={item.path === "/stock-picks" ? pickAlertUnread : 0}
-                />
-              ))}
-              {onOpenAccountSettings ? (
-                <button type="button" className="yds-market-nav__settings is-emphasis" onClick={openAccount}>
-                  계정 설정
-                </button>
-              ) : null}
-              {accountPanel}
-              {onOpenInputPanel ? (
-                <button
-                  type="button"
-                  className="yds-sidebar-metric-input-btn"
-                  onClick={() => {
-                    onNavigate?.()
-                    onOpenInputPanel()
-                  }}
-                >
-                  {inputLabel}
-                </button>
-              ) : null}
-            </div>
-          </details>
-        )
-      })}
+              statusLabel={main.statusLabel || ""}
+              onNavigate={onNavigate}
+            />
+          </div>
+        ))}
+      </div>
     </nav>
   )
 }

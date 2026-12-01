@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  SHELL_NAV_DOCK,
   SHELL_NAV_MAIN,
   getShellNavHub,
   shellNavItemIsActive,
@@ -16,6 +17,7 @@ function findItem(id) {
         matchPaths: main.matchPaths,
         emphasis: main.emphasis,
         englishLabel: main.englishLabel,
+        icon: main.icon,
       }
     }
     for (const item of main.items ?? []) {
@@ -30,78 +32,68 @@ function findItem(id) {
   return null
 }
 
-describe("ydsShellNavConfig — 5대메뉴 IA", () => {
-  it("exposes five top-level menus with YDS 인사이트 rename", () => {
+describe("ydsShellNavConfig — 홈 IA", () => {
+  it("exposes seven top-level menus including 내 투자 and dock PRO/settings", () => {
     expect(SHELL_NAV_MAIN.map((entry) => entry.label)).toEqual([
-      "YDS 인사이트",
+      "홈",
       "신용 사이클",
-      "조정 매수 전략",
-      "리서치",
-      "기타 기능",
+      "저점 매수 전략",
+      "연구·검증",
+      "AI 투자 인사이트",
+      "AI 투자 리포트",
+      "내 투자",
     ])
-    expect(SHELL_NAV_MAIN.some((entry) => entry.label === "시장 브리핑")).toBe(false)
-    expect(findItem("market-briefing")?.englishLabel).toBe("YDS INSIGHT")
-    const allowedLatin = new Set(["About", "YDS 인사이트"])
-    expect(
-      SHELL_NAV_MAIN.every(
-        (entry) => !/[A-Z]{3,}/.test(entry.label) || allowedLatin.has(entry.label),
-      ),
-    ).toBe(true)
+    expect(SHELL_NAV_MAIN.every((entry) => entry.kind === "link")).toBe(true)
+    expect(findItem("my-invest")?.path).toBe("/portfolio")
+    expect(SHELL_NAV_DOCK.map((entry) => [entry.label, entry.action])).toEqual([
+      ["PRO 멤버십", "pro"],
+      ["설정", "settings"],
+    ])
+    expect(findItem("home")?.englishLabel).toBe("HOME")
+    expect(findItem("home")?.path).toBe("/")
   })
 
-  it("wires YDS 인사이트 to home and keeps market-analysis URLs live", () => {
-    expect(findItem("market-briefing")?.path).toBe("/")
+  it("wires each menu to live routes and separates insight vs report", () => {
     expect(findItem("credit-cycle")?.path).toBe("/credit-cycle")
-    expect(SHELL_NAV_MAIN.find((entry) => entry.id === "credit-cycle")?.statusLabel).toBeUndefined()
+    expect(findItem("bottom-buy")?.path).toBe("/daily-bottom-buy")
+    expect(findItem("research")?.path).toBe("/strategy-validation")
+    expect(findItem("ai-insight")?.path).toBe("/ai-insight")
+    expect(findItem("ai-report")?.path).toBe("/ai-daily-report")
 
-    const strategy = SHELL_NAV_MAIN.find((entry) => entry.id === "adjustment-strategy")
-    expect(strategy?.kind).toBe("accordion")
-    expect(strategy?.sections?.map((section) => section.label)).toEqual(["장기 조정 매수", "패닉·공포 매수"])
-    expect(strategy?.sections?.[0].items.map((entry) => [entry.label, entry.path])).toEqual([
-      ["ETF 조정 매수", "/daily-bottom-buy"],
-      ["개별 종목 조정 매수", "/equity-daily-bottom-buy"],
-      ["레버리지 조정 매수", "/leverage-adjustment"],
-    ])
-    expect(strategy?.sections?.[1].items.map((entry) => [entry.label, entry.path, Boolean(entry.alias)])).toEqual([
-      ["패닉지수 분석", "/market-analysis", false],
-      ["공포 구간 매수 전략", "/market-analysis", true],
-      ["패닉 연구실", "/panic-lab", false],
-    ])
+    expect(shellNavItemIsActive(findItem("ai-insight"), { pathname: "/ai-daily-report" })).toBe(false)
+    expect(shellNavItemIsActive(findItem("ai-report"), { pathname: "/ai-daily-report" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("ai-insight"), { pathname: "/ai-insight" })).toBe(true)
 
-    const research = SHELL_NAV_MAIN.find((entry) => entry.id === "research")
-    expect(research?.items?.map((entry) => [entry.label, entry.path])).toEqual([
-      ["전략 검증", "/strategy-validation"],
-      ["연구실", "/lab"],
-    ])
-
-    const more = SHELL_NAV_MAIN.find((entry) => entry.id === "more")
-    expect(more?.items?.some((entry) => entry.path === "/portfolio")).toBe(true)
-    expect(more?.items?.some((entry) => entry.path === "/stock-picks")).toBe(true)
-    expect(more?.items?.some((entry) => entry.id === "panic-lab")).toBe(false)
     expect(getShellNavHub("market-briefing")?.title).toBe("YDS 인사이트")
-    expect(getShellNavHub("market-briefing")?.links.map((link) => link.path)).toContain("/market-analysis")
+    expect(getShellNavHub("buy-strategy")?.title).toBe("저점 매수 전략")
   })
 
-  it("activates home for YDS 인사이트 and market-analysis for panic leaf", () => {
-    expect(shellNavItemIsActive(findItem("market-briefing"), { pathname: "/" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("market-briefing"), { pathname: "/market-analysis" })).toBe(false)
-    expect(shellNavItemIsActive(findItem("market-briefing"), { pathname: "/credit-cycle" })).toBe(false)
-    expect(shellNavItemIsActive(findItem("panic-index"), { pathname: "/market-analysis" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("fear-buy-strategy"), { pathname: "/market-analysis" })).toBe(false)
-    expect(shellNavItemIsActive(findItem("etf-buy"), { pathname: "/daily-bottom-buy" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("equity-buy"), { pathname: "/equity-daily-bottom-buy" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("leverage"), { pathname: "/leverage-adjustment" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("panic-lab"), { pathname: "/panic-lab" })).toBe(true)
-    expect(shellNavItemIsActive(findItem("strategy-validation"), { pathname: "/performance-validation/backtest" })).toBe(
+  it("keeps credit-cycle live without Ops stub statusLabel", () => {
+    const credit = SHELL_NAV_MAIN.find((entry) => entry.id === "credit-cycle")
+    expect(credit?.path).toBe("/credit-cycle")
+    expect(credit?.statusLabel).toBeUndefined()
+    expect(JSON.stringify(SHELL_NAV_MAIN)).not.toMatch(/준비 중/)
+  })
+
+  it("activates home only on / and related buy pages under 저점 매수 전략", () => {
+    expect(shellNavItemIsActive(findItem("home"), { pathname: "/" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("home"), { pathname: "/market-analysis" })).toBe(false)
+    expect(shellNavItemIsActive(findItem("home"), { pathname: "/credit-cycle" })).toBe(false)
+
+    expect(shellNavItemIsActive(findItem("bottom-buy"), { pathname: "/daily-bottom-buy" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("bottom-buy"), { pathname: "/equity-daily-bottom-buy" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("bottom-buy"), { pathname: "/market-analysis" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("bottom-buy"), { pathname: "/panic-lab" })).toBe(true)
+
+    expect(shellNavItemIsActive(findItem("research"), { pathname: "/performance-validation/backtest" })).toBe(
       true,
     )
-    expect(shellNavItemIsActive(findItem("lab"), { pathname: "/lab" })).toBe(true)
+    expect(shellNavItemIsActive(findItem("research"), { pathname: "/lab" })).toBe(true)
     expect(shellNavItemIsActive(findItem("credit-cycle"), { pathname: "/credit-cycle" })).toBe(true)
 
-    const strategy = SHELL_NAV_MAIN.find((entry) => entry.id === "adjustment-strategy")
-    expect(shellNavMainContainsPath(strategy, { pathname: "/daily-bottom-buy" })).toBe(true)
-    expect(shellNavMainContainsPath(strategy, { pathname: "/panic-lab" })).toBe(true)
-    expect(shellNavMainContainsPath(strategy, { pathname: "/lab" })).toBe(false)
-    expect(shellNavMainContainsPath(strategy, { pathname: "/" })).toBe(false)
+    const bottom = SHELL_NAV_MAIN.find((entry) => entry.id === "bottom-buy")
+    expect(shellNavMainContainsPath(bottom, { pathname: "/daily-bottom-buy" })).toBe(true)
+    expect(shellNavMainContainsPath(bottom, { pathname: "/lab" })).toBe(false)
+    expect(shellNavMainContainsPath(bottom, { pathname: "/" })).toBe(false)
   })
 })

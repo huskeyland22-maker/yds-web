@@ -1,5 +1,5 @@
 /**
- * PRO 사이드바 IA — 최종 5대메뉴.
+ * PRO 사이드바 IA — 홈·신용·저점매수·연구·AI·내 투자 + 하단 PRO·설정.
  * 실운영 페이지로 직결한다. 중간 허브 카드는 사용하지 않는다.
  */
 
@@ -12,6 +12,7 @@
  *   emphasis?: boolean
  *   englishLabel?: string
  *   matchPaths?: string[]
+ *   icon?: string
  * }} ShellNavItem */
 
 /** @typedef {{
@@ -24,12 +25,14 @@
  * @typedef {{
  *   id: string
  *   label: string
- *   kind: 'link' | 'tree' | 'accordion'
+ *   kind: 'link' | 'tree' | 'accordion' | 'action'
  *   path?: string
  *   matchPaths?: string[]
  *   emphasis?: boolean
  *   englishLabel?: string
  *   statusLabel?: string
+ *   icon?: string
+ *   action?: 'pro' | 'settings'
  *   sections?: ShellNavSection[]
  *   items?: ShellNavItem[]
  * }} ShellNavMain
@@ -56,18 +59,13 @@ export const SHELL_NAV_HUBS = {
   "buy-strategy": {
     id: "buy-strategy",
     path: "/buy-strategy",
-    title: "매수 전략",
-    subtitle: "조정 매수·ETF·개별 종목·레버리지 전략을 모았습니다.",
+    title: "저점 매수 전략",
+    subtitle: "패닉·ETF·개별 종목 저점 매수 전략을 모았습니다.",
     links: [
-      { id: "daily-buy", label: "조정 매수", path: "/daily-bottom-buy" },
-      {
-        id: "etf-buy",
-        label: "ETF 조정 매수",
-        path: "/daily-bottom-buy",
-        note: "ETF 조정매매는 조정 매수 화면에서 이어서 사용합니다.",
-      },
-      { id: "equity-buy", label: "개별 종목 조정 매수", path: "/equity-daily-bottom-buy" },
+      { id: "daily-buy", label: "ETF 저점 매수", path: "/daily-bottom-buy" },
+      { id: "equity-buy", label: "개별 종목 저점 매수", path: "/equity-daily-bottom-buy" },
       { id: "leverage", label: "레버리지 조정매매", path: "/leverage-adjustment" },
+      { id: "panic-index", label: "패닉지수 분석", path: "/market-analysis" },
       { id: "journal", label: "실전 매매일지", path: "/operating-journal" },
     ],
   },
@@ -91,7 +89,7 @@ export const SHELL_NAV_HUBS = {
   "strategy-validation": {
     id: "strategy-validation",
     path: "/strategy-validation",
-    title: "전략 검증",
+    title: "연구·검증",
     subtitle: "백테스트와 과거 신호 성과를 검증합니다.",
     links: [
       { id: "backtest", label: "전략 백테스트", path: "/performance-validation/backtest" },
@@ -104,9 +102,9 @@ export const SHELL_NAV_HUBS = {
     id: "ai-insight",
     path: "/ai-insight",
     title: "AI 투자 인사이트",
-    subtitle: "AI 해석과 투자 리포트로 이동합니다.",
+    subtitle: "오늘의 시장 판단과 축별 해석을 확인합니다.",
     links: [
-      { id: "ai-insight-main", label: "AI 투자 인사이트", path: "/ai-daily-report" },
+      { id: "ai-insight-main", label: "AI 투자 인사이트", path: "/ai-insight" },
       { id: "ai-report", label: "AI 투자 리포트", path: "/ai-daily-report" },
     ],
   },
@@ -115,11 +113,12 @@ export const SHELL_NAV_HUBS = {
 /** @type {ShellNavMain[]} */
 export const SHELL_NAV_MAIN = [
   {
-    id: "market-briefing",
-    label: "YDS 인사이트",
-    englishLabel: "YDS INSIGHT",
+    id: "home",
+    label: "홈",
+    englishLabel: "HOME",
     kind: "link",
     path: "/",
+    icon: "home",
     emphasis: true,
     matchPaths: ["/", "/market-briefing"],
   },
@@ -128,122 +127,95 @@ export const SHELL_NAV_MAIN = [
     label: "신용 사이클",
     kind: "link",
     path: "/credit-cycle",
+    icon: "credit",
     emphasis: true,
     matchPaths: ["/credit-cycle"],
   },
   {
-    id: "adjustment-strategy",
-    label: "조정 매수 전략",
-    kind: "accordion",
-    sections: [
-      {
-        id: "long-term-buy",
-        label: "장기 조정 매수",
-        items: [
-          {
-            id: "etf-buy",
-            label: "ETF 조정 매수",
-            path: "/daily-bottom-buy",
-            emphasis: true,
-            matchPaths: ["/daily-bottom-buy"],
-          },
-          {
-            id: "equity-buy",
-            label: "개별 종목 조정 매수",
-            path: "/equity-daily-bottom-buy",
-            emphasis: true,
-            matchPaths: ["/equity-daily-bottom-buy"],
-          },
-          {
-            id: "leverage",
-            label: "레버리지 조정 매수",
-            path: "/leverage-adjustment",
-            matchPaths: ["/leverage-adjustment"],
-          },
-        ],
-      },
-      {
-        id: "panic-fear-buy",
-        label: "패닉·공포 매수",
-        items: [
-          {
-            id: "panic-index",
-            label: "패닉지수 분석",
-            path: "/market-analysis",
-            emphasis: true,
-            matchPaths: ["/market-analysis", "/panic-fear-buy"],
-          },
-          {
-            id: "fear-buy-strategy",
-            label: "공포 구간 매수 전략",
-            path: "/market-analysis",
-            alias: true,
-          },
-          {
-            id: "panic-lab",
-            label: "패닉 연구실",
-            path: "/panic-lab",
-            matchPaths: ["/panic-lab"],
-          },
-        ],
-      },
+    id: "bottom-buy",
+    label: "저점 매수 전략",
+    kind: "link",
+    path: "/daily-bottom-buy",
+    icon: "buy",
+    emphasis: true,
+    matchPaths: [
+      "/daily-bottom-buy",
+      "/equity-daily-bottom-buy",
+      "/leverage-adjustment",
+      "/market-analysis",
+      "/panic-lab",
+      "/buy-strategy",
+      "/panic-fear-buy",
     ],
   },
   {
     id: "research",
-    label: "리서치",
-    kind: "tree",
-    items: [
-      {
-        id: "strategy-validation",
-        label: "전략 검증",
-        path: "/strategy-validation",
-        emphasis: true,
-        matchPaths: [
-          "/strategy-validation",
-          "/performance-validation",
-          "/performance-validation/backtest",
-          "/performance-validation/track-record",
-          "/performance-validation/dashboard",
-          "/performance-validation/picks",
-        ],
-      },
-      {
-        id: "lab",
-        label: "연구실",
-        path: "/lab",
-        matchPaths: ["/lab", "/panic-validation"],
-      },
+    label: "연구·검증",
+    kind: "link",
+    path: "/strategy-validation",
+    icon: "research",
+    emphasis: true,
+    matchPaths: [
+      "/strategy-validation",
+      "/performance-validation",
+      "/performance-validation/backtest",
+      "/performance-validation/track-record",
+      "/performance-validation/dashboard",
+      "/performance-validation/picks",
+      "/lab",
+      "/panic-validation",
+      "/dbb-prospective-v12",
     ],
   },
   {
-    id: "more",
-    label: "기타 기능",
-    kind: "accordion",
-    items: [
-      { id: "portfolio", label: "포트폴리오", path: "/portfolio" },
-      { id: "stock-search", label: "종목 검색", path: "/stock-picks" },
-      { id: "watchlist", label: "관심 종목", path: "/watchlist" },
-      { id: "journal", label: "실전 매매일지", path: "/operating-journal" },
-      { id: "performance-center", label: "성과센터", path: "/performance-center" },
-      { id: "dbb-prospective", label: "DBB 전향적 검증", path: "/dbb-prospective-v12" },
-      {
-        id: "ai-insight",
-        label: "AI 투자 인사이트",
-        path: "/ai-insight",
-        matchPaths: ["/ai-insight", "/ai-daily-report"],
-      },
-      { id: "playbook", label: "투자 원칙", path: "/investment-playbook" },
-      { id: "calendar", label: "투자 캘린더", path: "/investment-calendar" },
-      { id: "alerts", label: "알림", path: "/alert-center" },
-      { id: "value-chain", label: "가치사슬", path: "/value-chain" },
-      { id: "start", label: "시작하기", path: "/start" },
-      { id: "about", label: "About", path: "/about" },
-      { id: "glossary", label: "용어 설명", path: "/glossary" },
-      { id: "intro", label: "YDS 소개", path: "/intro" },
-      { id: "faq", label: "FAQ", path: "/faq" },
-      { id: "feedback", label: "피드백", path: "/feedback" },
-    ],
+    id: "ai-insight",
+    label: "AI 투자 인사이트",
+    kind: "link",
+    path: "/ai-insight",
+    icon: "insight",
+    emphasis: true,
+    matchPaths: ["/ai-insight"],
+  },
+  {
+    id: "ai-report",
+    label: "AI 투자 리포트",
+    kind: "link",
+    path: "/ai-daily-report",
+    icon: "report",
+    emphasis: true,
+    matchPaths: ["/ai-daily-report"],
+  },
+  {
+    id: "my-invest",
+    label: "내 투자",
+    kind: "link",
+    path: "/portfolio",
+    icon: "portfolio",
+    emphasis: true,
+    matchPaths: ["/portfolio", "/operating-journal"],
+  },
+]
+
+/**
+ * 하단 고정: PRO 멤버십 · 설정
+ * PRO 전용 결제 페이지가 없어 계정 설정(플랜 표시)으로 연결한다.
+ * @type {ShellNavMain[]}
+ */
+export const SHELL_NAV_DOCK = [
+  {
+    id: "pro-membership",
+    label: "PRO 멤버십",
+    kind: "action",
+    action: "pro",
+    icon: "crown",
+    englishLabel: "PRO",
+  },
+  {
+    id: "settings",
+    label: "설정",
+    kind: "action",
+    action: "settings",
+    icon: "settings",
   },
 ]
 
@@ -261,14 +233,16 @@ export const SHELL_NAV_GROUPS = SHELL_NAV_MAIN.filter((entry) => entry.kind === 
               path: entry.path,
               emphasis: entry.emphasis,
               matchPaths: entry.matchPaths,
+              icon: entry.icon,
+              englishLabel: entry.englishLabel,
             },
           ]
         : entry.items ?? [],
   }),
 )
 
-/** @deprecated 호환 — 기타 기능 항목 */
-export const SHELL_NAV_MORE = SHELL_NAV_MAIN.find((entry) => entry.id === "more")?.items ?? []
+/** @deprecated 호환 — 기타 기능은 6대메뉴 IA에서 제거됨 */
+export const SHELL_NAV_MORE = []
 
 export const SHELL_NAV_FOOTER = [
   { id: "intro", label: "YDS 소개", path: "/intro" },
@@ -290,7 +264,15 @@ export function shellNavItemIsActive(item, location) {
   if (!item || item.alias) return false
   const pathname = String(location?.pathname ?? "")
 
-  // YDS 인사이트(/)와 패닉지수 분석(/market-analysis)은 경로를 분리한다.
+  // Exact "/" only for home; never treat other pages as home.
+  if (item.path === "/") {
+    if (pathname === "/") return true
+    if (Array.isArray(item.matchPaths)) {
+      return item.matchPaths.some((path) => path !== "/" && pathMatchesLocation(path, pathname))
+    }
+    return false
+  }
+
   if (pathMatchesLocation(item.path, pathname)) return true
 
   if (!Array.isArray(item.matchPaths) || !item.matchPaths.length) {
