@@ -512,6 +512,14 @@ function googleLoginFailureAlertMessage(code) {
   return code ? `로그인에 실패했습니다 (${code})` : "로그인에 실패했습니다"
 }
 
+
+/** Google OAuth provider that always shows the account chooser (no silent prior-account reuse). */
+function createGoogleAuthProvider() {
+  const provider = new GoogleAuthProvider()
+  provider.setCustomParameters({ prompt: "select_account" })
+  return provider
+}
+
 async function settleGoogleRedirectSignIn(authInstance, getResult = getRedirectResult) {
   if (!authInstance) return null
   try {
@@ -553,6 +561,7 @@ function App() {
   const panelCloseTimerRef = useRef(null)
   const [inputText, setInputText] = useState("")
   const [user, setUser] = useState(null)
+  const loginInFlightRef = useRef(false)
   const membership = useMembership()
   /** PRO ledger or operator claim — unlocks detail/history (plan badge stays FREE for operator). */
   const membershipDetailAccess = membership.detailAccess === true
@@ -1207,8 +1216,10 @@ function App() {
       return
     }
     if (!auth) return
+    if (loginInFlightRef.current) return
+    loginInFlightRef.current = true
     try {
-      const provider = new GoogleAuthProvider()
+      const provider = createGoogleAuthProvider()
       if (shouldUseGoogleRedirectSignIn()) {
         markFirebaseRedirectSettling()
         await signInWithRedirect(auth, provider)
@@ -1222,7 +1233,7 @@ function App() {
       if (isGooglePopupBlockedError(err)) {
         try {
           markFirebaseRedirectSettling()
-          const provider = new GoogleAuthProvider()
+          const provider = createGoogleAuthProvider()
           await signInWithRedirect(auth, provider)
           return
         } catch (redirectErr) {
@@ -1233,6 +1244,8 @@ function App() {
         }
       }
       window.alert(googleLoginFailureAlertMessage(code))
+    } finally {
+      loginInFlightRef.current = false
     }
   }
 
@@ -1240,6 +1253,8 @@ function App() {
     if (!auth) return
     try {
       await signOut(auth)
+      // Ensure UI clears even if a late auth event races; listener remains source of truth.
+      setUser(null)
     } catch (err) {
       console.error("로그아웃 실패", err)
       window.alert("로그아웃에 실패했습니다")

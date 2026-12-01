@@ -192,8 +192,17 @@ test("desktop login keeps popup first and falls back to redirect only on popup-b
   assert.ok(fallbackRedirectAt > fallbackGateAt, "redirect fallback is gated by popup-blocked")
   assert.match(login, /isGooglePopupBlockedError\(err\)/)
   assert.match(login, /markFirebaseRedirectSettling\(\)/)
+  assert.match(login, /createGoogleAuthProvider\(\)/)
+  assert.match(login, /loginInFlightRef/)
   assert.doesNotMatch(login, /auth\/cancelled-popup-request/)
   assert.doesNotMatch(login, /auth\/popup-closed-by-user/)
+})
+
+test("Google provider forces account chooser via select_account", () => {
+  const helper = extractFunction("createGoogleAuthProvider")
+  assert.match(helper, /setCustomParameters/)
+  assert.match(helper, /prompt:\s*"select_account"/)
+  assert.match(source, /const logout = async \(\) => \{[\s\S]*await signOut\(auth\)/)
 })
 
 test("non-blocked popup errors do not use the redirect fallback gate alone", () => {
