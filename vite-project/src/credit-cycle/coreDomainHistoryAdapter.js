@@ -3,6 +3,8 @@
  * Separate from live tip snapshot. Never invents scores or fills null with 0.
  */
 
+import { buildCoreReleaseReliabilitySummary } from "../../../src/yds-credit-cycle-engine/promotion/coreReleaseMetadataGovernance.js"
+
 const HISTORY_URL = "/credit-cycle/core-domain-history.json"
 
 const FEATURE_OBS_KEYS = {
@@ -42,6 +44,10 @@ export function adaptCoreDomainHistory(json) {
       coverage: p.coverage || "UNKNOWN",
       pit_class: p.pit_class || json.quality?.pit_class || "NON_STRICT_PIT",
       conflict_flags: Array.isArray(p.conflict_flags) ? p.conflict_flags : [],
+      feature_scores: p.feature_scores && typeof p.feature_scores === "object" ? p.feature_scores : null,
+      release_metadata:
+        p.release_metadata && typeof p.release_metadata === "object" ? p.release_metadata : null,
+      release_evidence_status: p.release_metadata?.evidence_status || null,
     }))
     .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.as_of))
     .sort((a, b) => a.as_of.localeCompare(b.as_of))
@@ -49,13 +55,25 @@ export function adaptCoreDomainHistory(json) {
   const rCoreSeries = series.filter((p) => p.R_core != null)
   const full = series.filter((p) => p.coverage === "FULL")
   const partial = series.filter((p) => p.coverage === "PARTIAL_COVERAGE")
+  const tipPoint = rCoreSeries.at(-1) || series.at(-1) || null
+  const prevPoint = rCoreSeries.length >= 2 ? rCoreSeries[rCoreSeries.length - 2] : null
+  const releaseCoverage = json.quality?.release_date_coverage || null
+  const reliability = buildCoreReleaseReliabilitySummary({
+    historyQuality: {
+      pit_class: json.quality?.pit_class || "NON_STRICT_PIT",
+      release_date_coverage: releaseCoverage,
+    },
+    historyPoint: tipPoint,
+  })
 
   return {
     ready: series.length > 0,
     schema_version: json.schema_version || null,
     generated_at: json.generated_at || null,
     source: json.source || null,
-    tip: json.tip || rCoreSeries.at(-1) || null,
+    tip: json.tip || tipPoint || null,
+    tip_point: tipPoint,
+    previous_point: prevPoint,
     series,
     rCoreSeries,
     chart_r_core: rCoreSeries.map((p) => ({ asOf: p.as_of, cci: p.R_core })),
@@ -70,10 +88,14 @@ export function adaptCoreDomainHistory(json) {
       full_n: full.length,
       partial_n: partial.length,
       incomplete_windows_explicit: partial.length > 0,
+      release_date_coverage: releaseCoverage,
+      vintage_available: releaseCoverage?.vintage_available === true,
+      strict_pit: "STRICT_PIT_BLOCKED",
     },
+    release_reliability: reliability,
     notes: Array.isArray(json.notes) ? json.notes : [],
     comparability_warning:
-      "과거 R_core와 현재 tip의 산출 조건(미보정 WINDOW/GRADE)이 동일 비교 기준이 아닐 수 있습니다.",
+      "과거 점수는 현재와 산출 조건이 다를 수 있어 직접 비교에 주의가 필요합니다.",
   }
 }
 
@@ -118,11 +140,13 @@ export function buildFeatureDateMeta(panelQuality, retrievalDate = null) {
       availability: "AVAILABLE",
       freshness: classifyFreshness(obs, retrievalDate, shortKey),
       quality: futureLeak ? "NON_STRICT_PIT" : "NON_STRICT_PIT",
-      rights_status: "RIGHTS_PASS",
+      rights_status: "RIGHTS_CONDITIONAL",
       panel_n: q.n ?? null,
       note: futureLeak
         ? "Board series tip may include period beyond retrieval — scored tip uses validated as_of"
-        : null,
+        : "Series last is catalog tip; prefer feature_scores_by_id.observation_date for scored tip",
+      quality_status: "NON_STRICT_PIT",
+      calibration_status: "NOT_CALIBRATED",
     }
   }
   return out

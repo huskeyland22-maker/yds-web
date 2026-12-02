@@ -15,6 +15,16 @@ import {
   scoreToGaugeDeg,
 } from "../content/ydsPositionGaugeModel.js"
 import { UI_FEED_STATUS } from "./creditCycleBridge.js"
+import {
+  FEATURE_SHORT_KEY,
+  FEATURE_INVESTOR_META,
+  investorDomainStatus,
+  scoreDirection,
+  interpretFeatureForInvestor,
+  buildInvestorConflictNote,
+  overviewBannerNote,
+} from "./creditCycleInvestorCopy.js"
+import { formatGovObservationDisplay } from "./govPublicReferenceAdapter.js"
 
 export const OVERVIEW_SUMMARY_IDS = [
   { id: "hy", label: "HY Spread" },
@@ -37,6 +47,8 @@ export function buildCreditCycleOverviewFromIntegrated(integrated) {
   const core = integrated.core_risk
   const liq = integrated.liquidity_environment
   const cci = integrated.cci_reference
+  const gov = integrated.gov_reference || null
+  const integration = integrated.integration_readiness || null
   const uncalibrated = core?.calibration_status === "NOT_CALIBRATED" || !core?.risk_grade
 
   const gauge = buildCoreGauge(core, uncalibrated)
@@ -52,6 +64,7 @@ export function buildCreditCycleOverviewFromIntegrated(integrated) {
     label: item.label,
     state: item.state,
     stateLabel: item.stateLabel,
+    uiGroupLabel: checklistUiGroupLabel(item.state),
   }))
 
   const diagramSteps = CREDIT_CYCLE_DIAGRAM_STEPS.map((step) => ({
@@ -77,12 +90,22 @@ export function buildCreditCycleOverviewFromIntegrated(integrated) {
     asOf: dateSplit.core_observation || core?.as_of || null,
     dateSplit,
     feedBadge: resolveCoreFeedBadge(core, integrated.core_transport),
-    pitLabel: core?.pit_class || cci?.note || null,
-    statusLabel: uncalibrated ? "미보정 · 참고" : core?.r_status || null,
+    // Overview hides technical PIT/rights codes; detail/risk keep them.
+    pitLabel: null,
+    statusLabel: uncalibrated ? "미보정 · 참고용 연구 점수" : "참고 지표",
     coveragePct: coveragePct(core),
+    coverageLabel: coverageLabel(core),
+    coverageNote:
+      "3개 CORE 도메인 입력이 존재한다는 의미이며, 데이터 품질·보정·검증 완료를 뜻하지 않습니다.",
     hold: false,
     testSeedOnly: false,
-    stagingNote: buildStagingNote(integrated),
+    asOfIntegrity: core?.as_of_integrity || null,
+    stagingNote: overviewBannerNote({
+      uncalibrated,
+      dateSplit,
+      asOfIntegrity: core?.as_of_integrity || null,
+    }),
+    technicalNote: buildTechnicalNote(integrated),
     gauge,
     regime,
     summary,
@@ -95,25 +118,42 @@ export function buildCreditCycleOverviewFromIntegrated(integrated) {
       DR: hist?.chart_dr || [],
     },
     chartLegend: [
-      { id: "cci", label: "SOFR (%)", state: chartPoints.length ? "connected" : "missing" },
+      { id: "sofr", label: "SOFR (%)", state: chartPoints.length ? "connected" : "missing" },
       {
-        id: "hy",
-        label: "CORE R_core 이력",
+        id: "core_hist",
+        label: "CORE 위험 점수 이력",
         state: hasCoreHistory ? "connected" : "unwired",
       },
-      { id: "bbb", label: "ON RRP", state: liq?.on_rrp?.status === "AVAILABLE" ? "connected" : "missing" },
-      { id: "term", label: "레거시 CCI", state: cci?.cci != null ? "connected" : "unwired" },
+      {
+        id: "on_rrp",
+        label: "ON RRP",
+        state: liq?.on_rrp?.status === "AVAILABLE" ? "connected" : "missing",
+      },
+      { id: "legacy_cci", label: "레거시 CCI", state: cci?.cci != null ? "connected" : "unwired" },
     ],
     chartUnitNote: hasCoreHistory
-      ? "상단 축: SOFR % · 하단: CORE R_core 이력(점수). 단위 혼용 금지. ON RRP는 표·상세."
-      : "차트 축: SOFR % (단위 혼용 금지). CORE 도메인·ON RRP는 표·요약에서 확인.",
+      ? "위: SOFR(%) · 아래: 신용위험 점수(0–100). 단위가 달라 축을 분리합니다."
+      : "차트 축: SOFR(%). 신용 영역·ON RRP는 표와 상세에서 확인합니다.",
+    waveDisclaimer: uncalibrated
+      ? "실제 관측 기반 연구 시계열 · 미보정 · 참고용 · 공식 신용 사이클 위치 판정에 사용하지 않음"
+      : "실제 관측 기반 시계열 · 공식 위치 판정 전 참고용",
+    scoreDisclaimer: uncalibrated
+      ? "공식 투자 위험 점수 아님 · 매수/매도 신호 아님 · 신용 사이클 국면 확정에 사용하지 않음"
+      : "공식 투자 신호가 아닌 참고 점수입니다.",
+    historyDisclaimer: hasCoreHistory
+      ? "연구 패널 기반 과거 관측 시계열 · 미보정 · 참고용 · 검증된 역사적 신용위험 점수로 해석하지 마세요."
+      : null,
+    checklistGuide:
+      "관측 확인된 항목, 참고 신호, 미확인 항목을 구분해 보여줍니다. 데이터가 없으면 자동으로 정상·위험으로 확정하지 않습니다.",
     diagramSteps,
     checklist,
     indicators: buildDetailIndicators(integrated),
+    govReference: buildGovReferenceView(gov),
+    integrationReadiness: buildIntegrationReadinessView(integration),
     history: hasCoreHistory
       ? {
           CORE_R_CORE_FULL: {
-            label: "CORE R_core 전체 이력",
+            label: "CORE 위험 점수 전체 이력",
             path: coreHistoryPoints,
             note: hist?.comparability_warning || null,
           },
@@ -125,12 +165,15 @@ export function buildCreditCycleOverviewFromIntegrated(integrated) {
           series_n: hist.quality?.series_n ?? 0,
           r_core_n: hist.quality?.r_core_n ?? 0,
           partial_n: hist.quality?.partial_n ?? 0,
+          tip_as_of: hist.tip_point?.as_of || hist.tip?.as_of || null,
+          tip_r_core: hist.tip_point?.R_core ?? hist.tip?.R_core ?? null,
           comparability_warning: hist.comparability_warning || null,
         }
       : null,
     cciPath: [],
     liquidityGuide: liq?.interpretation_guide || null,
-    insight: integrated.insight,
+    insight: buildInvestorInsight(integrated),
+    insightRaw: integrated.insight,
     integrated,
     raw: integrated,
   }
@@ -262,35 +305,45 @@ function buildCoreGauge(core, uncalibrated) {
       { id: "elevated", min: 60, max: 79, label: "상승", color: "#f97316" },
       { id: "extreme", min: 80, max: 100, label: "극단", color: "#ef4444" },
     ],
-    footnotes: [
-      `calibration=${core.calibration_status || "NOT_CALIBRATED"}`,
-      "λ=0 · D_liquidity 미합산",
-    ],
+    footnotes: uncalibrated
+      ? [
+          "미보정 · 참고용 연구 점수",
+          "공식 투자 위험 점수·매수/매도 신호·국면 확정값 아님",
+        ]
+      : ["참고 지표"],
   }
 }
 
 function buildDomainRegimeCard(integrated) {
   const d = integrated.domains || {}
-  const lines = [
-    `공급(DS) ${fmtScore(d.DS?.score)} · ${d.DS?.status || "—"}`,
-    `규모(DQ) ${fmtScore(d.DQ?.score)} · ${d.DQ?.status || "—"}`,
-    `부실(DR) ${fmtScore(d.DR?.score)} · ${d.DR?.status || "—"}`,
-    `유동성 ${integrated.liquidity_environment?.D_liquidity?.status || "—"} (R_core 미합산)`,
-  ]
-  const conflict = integrated.cross_domain?.core_vs_liquidity || "SEPARATE_TRACKS"
+  const ds = investorDomainStatus(d.DS?.score)
+  const dq = investorDomainStatus(d.DQ?.score)
+  const dr = investorDomainStatus(d.DR?.score)
+  const weakest = integrated.weakest_domain
+  const conflictNote = buildInvestorConflictNote(integrated.core_risk?.conflict_flags)
+  const liqStatus =
+    integrated.liquidity_environment?.D_liquidity?.status === "INSUFFICIENT_DATA"
+      ? "유동성: 판단 보류"
+      : "유동성: 별도 참고 (신용점수와 합산하지 않음)"
+
+  const title = weakest
+    ? weakest.score >= 70
+      ? `신용위험 취약 영역: ${weakest.label}`
+      : `주시 영역: ${weakest.label}`
+    : "신용 여건 요약"
+
   return {
     id: "core_domains",
-    labelKo: integrated.weakest_domain
-      ? `취약: ${integrated.weakest_domain.label}`
-      : "CORE 도메인",
+    labelKo: title,
     tone:
-      integrated.weakest_domain?.score >= 70
-        ? "red"
-        : integrated.weakest_domain?.score >= 45
-          ? "yellow"
-          : "green",
-    meaning: lines.join(" · "),
-    investorCheck: `교차=${conflict} · ${integrated.insight?.limits?.[0] || "미보정 가능"}`,
+      weakest?.score >= 70 ? "red" : weakest?.score >= 45 ? "yellow" : "green",
+    meaning: [
+      `신용 공급: ${ds.label}`,
+      `대출 규모: ${dq.label}`,
+      `실제 부실: ${dr.label}`,
+      liqStatus,
+    ].join(" · "),
+    investorCheck: conflictNote || "단일 영역만으로 전체 국면을 단정하지 않습니다.",
   }
 }
 
@@ -299,41 +352,42 @@ function buildIntegratedSummary(integrated) {
   const liq = integrated.liquidity_environment
   const weakest = integrated.weakest_domain
   const easing = integrated.easing_domain
+  const uncalibrated = core?.calibration_status === "NOT_CALIBRATED" || !core?.risk_grade
   const rows = [
     {
       id: "weakest",
-      label: "가장 취약한 CORE",
+      label: "가장 취약한 영역",
       tone: weakest?.score >= 70 ? "warn" : "neutral",
       status: weakest?.label || "—",
-      detail: weakest ? `점수 ${weakest.score}` : "데이터 부족",
+      detail: weakest ? `위험 점수 ${weakest.score}` : "데이터 부족",
       mark: weakest?.score >= 70 ? "!" : "•",
       available: Boolean(weakest),
       valueText: weakest ? String(weakest.score) : "—",
       deltaText: "—",
       deltaTone: "",
-      riskLabel: weakest?.status || "—",
+      riskLabel: investorDomainStatus(weakest?.score).label,
       riskTone: "muted",
     },
     {
       id: "easing",
-      label: "완화 쪽 CORE",
+      label: "상대적으로 완화된 영역",
       tone: "good",
       status: easing?.label || "—",
-      detail: easing ? `점수 ${easing.score}` : "데이터 부족",
+      detail: easing ? `위험 점수 ${easing.score}` : "데이터 부족",
       mark: "✓",
       available: Boolean(easing),
       valueText: easing ? String(easing.score) : "—",
       deltaText: "—",
       deltaTone: "",
-      riskLabel: easing?.status || "—",
+      riskLabel: investorDomainStatus(easing?.score).label,
       riskTone: "green",
     },
     {
       id: "sofr",
       label: "SOFR 변화",
       tone: "neutral",
-      status: liq?.sofr?.status === "AVAILABLE" ? "AVAILABLE" : "데이터 부족",
-      detail: liq?.sofr?.interpretation || "—",
+      status: liq?.sofr?.latest != null ? `${liq.sofr.latest}%` : "데이터 부족",
+      detail: liq?.sofr?.guide?.observed || liq?.sofr?.interpretation || "—",
       mark: "•",
       available: liq?.sofr?.latest != null,
       valueText: liq?.sofr?.latest != null ? String(liq.sofr.latest) : "—",
@@ -342,15 +396,18 @@ function buildIntegratedSummary(integrated) {
           ? `${liq.sofr.delta_approx_5d > 0 ? "+" : ""}${liq.sofr.delta_approx_5d.toFixed(2)}`
           : "—",
       deltaTone: "",
-      riskLabel: "참고",
+      riskLabel: "단기 자금시장",
       riskTone: "muted",
     },
     {
       id: "on_rrp",
       label: "ON RRP 변화",
       tone: "neutral",
-      status: liq?.on_rrp?.status === "AVAILABLE" ? "AVAILABLE" : "데이터 부족",
-      detail: liq?.on_rrp?.interpretation || "—",
+      status:
+        liq?.on_rrp?.latest_billions != null
+          ? `${liq.on_rrp.latest_billions.toFixed(2)}B`
+          : "데이터 부족",
+      detail: liq?.on_rrp?.guide?.observed || liq?.on_rrp?.interpretation || "—",
       mark: "•",
       available: liq?.on_rrp?.latest != null,
       valueText:
@@ -362,35 +419,37 @@ function buildIntegratedSummary(integrated) {
           ? `${liq.on_rrp.delta_pct_approx_5obs.toFixed(1)}%`
           : "—",
       deltaTone: "",
-      riskLabel: "참고",
+      riskLabel: "유동성 참고",
       riskTone: "muted",
     },
     {
       id: "quality",
-      label: "데이터 품질",
-      tone: "warn",
-      status: core?.pit_class || "—",
-      detail: (integrated.insight?.limits || []).slice(0, 2).join(" · ") || "—",
+      label: "데이터 주의",
+      tone: uncalibrated ? "warn" : "neutral",
+      status: uncalibrated ? "참고용 점수" : "확인됨",
+      detail: uncalibrated
+        ? "확정 등급·매매 신호로 쓰지 마세요"
+        : "관측 시점이 지표마다 다를 수 있습니다",
       mark: "!",
       available: true,
-      valueText: core?.feed_status || "—",
+      valueText: "주의",
       deltaText: "—",
       deltaTone: "",
-      riskLabel: liq?.freshness || "—",
+      riskLabel: "한계",
       riskTone: "orange",
     },
     {
-      id: "lambda",
-      label: "유동성 가중 λ",
+      id: "liquidity_sep",
+      label: "유동성 해석",
       tone: "good",
-      status: "λ=0",
-      detail: "D_liquidity ∉ R_core · 검증 전 합산 금지",
+      status: "별도 참고",
+      detail: "단기 유동성은 신용위험 점수와 합산하지 않습니다",
       mark: "✓",
       available: true,
-      valueText: "0",
+      valueText: "분리",
       deltaText: "—",
       deltaTone: "",
-      riskLabel: "분리",
+      riskLabel: "합산 없음",
       riskTone: "green",
     },
   ]
@@ -400,50 +459,50 @@ function buildIntegratedSummary(integrated) {
 function buildDomainTableRows(integrated) {
   const d = integrated.domains || {}
   const liq = integrated.liquidity_environment
+  const ds = investorDomainStatus(d.DS?.score)
+  const dq = investorDomainStatus(d.DQ?.score)
+  const dr = investorDomainStatus(d.DR?.score)
   return [
     {
       id: "DS",
       label: "신용 공급",
       value: fmtScore(d.DS?.score),
-      delta: d.DS?.detail?.supply_demand_divergence != null
-        ? `수급괴리 ${d.DS.detail.supply_demand_divergence}`
-        : "—",
+      delta: "대출 기준·수요",
       deltaTone: "",
-      risk: d.DS?.status || "—",
-      riskTone: toneFromStatus(d.DS?.status),
+      risk: ds.label,
+      riskTone: toneFromInvestor(ds.tone),
     },
     {
       id: "DQ",
       label: "대출 규모",
       value: fmtScore(d.DQ?.score),
-      delta: "—",
+      delta: "잔액·전년비",
       deltaTone: "",
-      risk: d.DQ?.status || "—",
-      riskTone: toneFromStatus(d.DQ?.status),
+      risk: dq.label,
+      riskTone: toneFromInvestor(dq.tone),
     },
     {
       id: "DR",
       label: "실제 부실",
       value: fmtScore(d.DR?.score),
-      delta: "—",
+      delta: "연체·상각",
       deltaTone: "",
-      risk: d.DR?.status || "—",
-      riskTone: toneFromStatus(d.DR?.status),
+      risk: dr.label,
+      riskTone: toneFromInvestor(dr.tone),
     },
     {
       id: "LIQ",
       label: "유동성 환경",
       value:
-        liq?.D_liquidity?.score != null
-          ? `D_liq ${liq.D_liquidity.score}`
+        liq?.sofr?.latest != null
+          ? `SOFR ${liq.sofr.latest}%`
           : "판단 보류",
-      delta: `SOFR ${liq?.sofr?.latest ?? "—"} · RRP ${
+      delta:
         liq?.on_rrp?.latest_billions != null
-          ? `${liq.on_rrp.latest_billions.toFixed(2)}B`
-          : "—"
-      }`,
+          ? `ON RRP ${liq.on_rrp.latest_billions.toFixed(2)}B`
+          : "—",
       deltaTone: "",
-      risk: liq?.D_liquidity?.status || "—",
+      risk: "별도 참고",
       riskTone: "muted",
     },
   ]
@@ -456,28 +515,71 @@ function buildSofrChartPoints(liq) {
     .map((p) => ({ asOf: p.date, cci: p.value }))
 }
 
+function formatBoardObservationDisplay(feature) {
+  const v = feature?.observation_value
+  if (v == null || !Number.isFinite(Number(v))) return null
+  const n = Number(v)
+  const id = feature?.id || ""
+  if (/DELINQUENCY|CHARGEOFF|YOY/.test(id)) return `${n.toFixed(2)}%`
+  if (/H8_CI_LOANS_SA/.test(id)) return `${n.toFixed(4)}` // WoW growth ratio/proxy
+  // SLOOS net percentages
+  return `${n.toFixed(1)}`
+}
+
 function buildDetailIndicators(integrated) {
   const out = []
   const liq = integrated.liquidity_environment
+  const hist = integrated.core_domain_history
+  const prevFeat = hist?.previous_point?.feature_scores || null
+  const prevAsOf = hist?.previous_point?.as_of || null
+
   for (const domain of Object.values(integrated.domains || {})) {
     for (const f of domain.features || []) {
+      const short = FEATURE_SHORT_KEY[f.id]
+      const prevScore =
+        short && prevFeat && prevFeat[short] != null ? Number(prevFeat[short]) : null
+      const direction = scoreDirection(f.score, prevScore)
+      const copy = interpretFeatureForInvestor(f.id, f.score)
+      const obsDisplay = formatBoardObservationDisplay(f)
+      const valueKind =
+        obsDisplay != null
+          ? "BOARD_OBSERVATION"
+          : f.score != null
+            ? "RISK_SCORE_ONLY"
+            : "MISSING"
       out.push({
         id: f.id,
-        label: f.label,
-        valueDisplay: f.score != null ? String(f.score) : "—",
+        label: FEATURE_INVESTOR_META[f.id]?.title || f.label,
+        // 현재값 = Board 실관측. 위험점수는 별도 필드(riskScore).
+        valueDisplay:
+          obsDisplay != null
+            ? obsDisplay
+            : f.score != null
+              ? `위험 ${f.score}`
+              : "—",
+        valueKind,
+        observationValue: f.observation_value ?? null,
+        previousValue: prevScore != null ? String(prevScore) : null,
+        previousAsOf: prevScore != null ? prevAsOf : null,
+        changeLabel: direction.label,
+        changeDetail: direction.detail,
         riskScore: f.score,
         statusLabel: f.status,
-        quality: f.quality || f.status,
+        quality: f.quality_status || f.quality || "NON_STRICT_PIT",
+        qualityStatus: f.quality_status || "NON_STRICT_PIT",
+        calibrationStatus: f.calibration_status || "NOT_CALIBRATED",
         freshnessStatus: f.freshness || null,
         observationDate: f.observation_date || integrated.core_risk?.as_of || null,
         retrievalDate: f.retrieval_date || integrated.core_risk?.retrieval_date || null,
-        releaseDate: f.release_date ?? null,
-        source: f.source || "Federal Reserve Board",
-        rightsStatus: f.rights_status || "RIGHTS_PASS",
-        interpretation: interpretCoreFeature(domain.id, f),
+        releaseDate: f.publication_date ?? f.release_date ?? null,
+        source: f.source || "Federal Reserve Board (DDP/HTML)",
+        rightsStatus: f.rights_status || "RIGHTS_CONDITIONAL",
+        easyExplain: copy.easy,
+        interpretation: copy.meaning,
         limits: [
-          "미보정 Rolling Percentile 참고 점수",
-          "NON_STRICT_PIT",
+          copy.limit,
+          "위험 점수는 미보정 Rolling Percentile 참고값입니다.",
+          "NON_STRICT_PIT · NOT_CALIBRATED · RIGHTS_CONDITIONAL",
           "결측을 0으로 대체하지 않음",
         ],
         licenseRestricted: false,
@@ -485,12 +587,24 @@ function buildDetailIndicators(integrated) {
       })
     }
   }
+
   const sofrGuide = liq?.sofr?.guide || liq?.interpretation_guide?.sofr
   const rrpGuide = liq?.on_rrp?.guide || liq?.interpretation_guide?.on_rrp
+  const sofrSeries = liq?.sofr?.series || []
+  const sofrPrev =
+    sofrSeries.length >= 6 ? sofrSeries[sofrSeries.length - 6] : sofrSeries[0] || null
+  const rrpSeries = liq?.on_rrp?.series || []
+  const rrpPrev =
+    rrpSeries.length >= 6 ? rrpSeries[rrpSeries.length - 6] : rrpSeries[0] || null
+
   out.push({
     id: "SOFR",
-    label: "SOFR",
-    valueDisplay: liq?.sofr?.latest != null ? String(liq.sofr.latest) : "—",
+    label: "SOFR (단기 자금조달 금리)",
+    valueDisplay: liq?.sofr?.latest != null ? `${liq.sofr.latest}%` : "—",
+    previousValue: sofrPrev?.value != null ? `${sofrPrev.value}%` : null,
+    previousAsOf: sofrPrev?.date || null,
+    changeLabel: liq?.sofr?.guide?.observed || liq?.sofr?.interpretation || "—",
+    changeDetail: "단기 변화는 신용위험 자동 상승이 아닙니다.",
     riskScore: null,
     statusLabel: liq?.sofr?.status || "NO_DATA",
     quality: liq?.freshness || "—",
@@ -500,9 +614,8 @@ function buildDetailIndicators(integrated) {
     releaseDate: null,
     source: "NY Fed Markets API",
     rightsStatus: liq?.sofr?.rights_status || "RIGHTS_CONDITIONAL",
-    interpretation: sofrGuide
-      ? `${sofrGuide.observed} · ${sofrGuide.means}`
-      : liq?.sofr?.interpretation || "—",
+    easyExplain: sofrGuide?.means || "단기 자금 조달 금리 환경",
+    interpretation: sofrGuide?.observed || liq?.sofr?.interpretation || "—",
     limits: sofrGuide
       ? [sofrGuide.cannot_alone, ...(sofrGuide.next_check || []).map((x) => `다음: ${x}`)]
       : ["SOFR 단독으로 신용위험 단정 금지"],
@@ -511,11 +624,16 @@ function buildDetailIndicators(integrated) {
   })
   out.push({
     id: "ON_RRP",
-    label: "ON RRP",
+    label: "ON RRP (연준 역레포 잔액)",
     valueDisplay:
       liq?.on_rrp?.latest_billions != null
         ? `${liq.on_rrp.latest_billions.toFixed(2)}B`
         : "—",
+    previousValue:
+      rrpPrev?.value != null ? `${(rrpPrev.value / 1e9).toFixed(2)}B` : null,
+    previousAsOf: rrpPrev?.date || null,
+    changeLabel: liq?.on_rrp?.guide?.observed || liq?.on_rrp?.interpretation || "—",
+    changeDetail: "잔액 감소만으로 유동성 악화로 단정하지 않습니다.",
     riskScore: null,
     statusLabel: liq?.on_rrp?.status || "NO_DATA",
     quality: liq?.freshness || "—",
@@ -525,9 +643,8 @@ function buildDetailIndicators(integrated) {
     releaseDate: null,
     source: "NY Fed Reverse Repo Operations",
     rightsStatus: liq?.on_rrp?.rights_status || "RIGHTS_CONDITIONAL",
-    interpretation: rrpGuide
-      ? `${rrpGuide.observed} · ${rrpGuide.means}`
-      : liq?.on_rrp?.interpretation || "—",
+    easyExplain: rrpGuide?.means || "연준 ON RRP take-up",
+    interpretation: rrpGuide?.observed || liq?.on_rrp?.interpretation || "—",
     limits: rrpGuide
       ? [rrpGuide.cannot_alone, ...(rrpGuide.next_check || []).map((x) => `다음: ${x}`)]
       : ["rrp_decline_alone_does_not_raise_risk"],
@@ -537,36 +654,74 @@ function buildDetailIndicators(integrated) {
   return out
 }
 
-function interpretCoreFeature(domainId, feature) {
-  if (feature?.score == null) return "점수 산출 불가 또는 데이터 부족"
-  if (domainId === "DS") {
-    return `신용 공급 영역 점수 ${feature.score} (기준·수요 SLOOS). 공급 강화≠즉시 부실.`
-  }
-  if (domainId === "DQ") {
-    return `대출 규모 영역 점수 ${feature.score} (H.8 C&I). 성장 둔화만으로 위기 단정 금지.`
-  }
-  if (domainId === "DR") {
-    return `실제 부실 영역 점수 ${feature.score} (연체·상각). 실현 악화 여부를 관찰.`
-  }
-  return `점수 ${feature.score}`
-}
-
-function buildStagingNote(integrated) {
+function buildTechnicalNote(integrated) {
   const parts = []
   if (integrated.core_risk?.calibration_status === "NOT_CALIBRATED") {
-    parts.push("CORE 미보정 — 확정 등급 아님")
+    parts.push("calibration=NOT_CALIBRATED")
   }
-  const split = integrated.date_split
-  if (split?.core_observation && split?.sofr_observation) {
-    parts.push(
-      `CORE 관측 ${split.core_observation} · SOFR 관측 ${split.sofr_observation}`,
-    )
-  }
+  if (integrated.core_risk?.pit_class) parts.push(integrated.core_risk.pit_class)
   if (integrated.liquidity_environment?.rights?.sofr === "RIGHTS_CONDITIONAL") {
-    parts.push("SOFR/ON RRP RIGHTS_CONDITIONAL · NY Fed 고지 적용")
+    parts.push("SOFR/ON RRP RIGHTS_CONDITIONAL")
   }
-  parts.push("λ=0 · CCI≠CORE · Panic 합산 없음")
+  parts.push("λ=0 · D_liquidity ∉ R_core · CCI≠CORE")
   return parts.join(" · ")
+}
+
+function buildInvestorInsight(integrated) {
+  const base = integrated.insight || {}
+  const conflict = buildInvestorConflictNote(integrated.core_risk?.conflict_flags)
+  const weakest = integrated.weakest_domain
+  const easing = integrated.easing_domain
+  return {
+    ...base,
+    core_level:
+      integrated.core_risk?.R_core != null
+        ? `현재 신용위험 점수 ${integrated.core_risk.R_core}/100 (참고용)`
+        : base.core_level,
+    weakest_domain: weakest
+      ? `${weakest.label} · ${investorDomainStatus(weakest.score).label} (${weakest.score})`
+      : base.weakest_domain,
+    easing_domain: easing
+      ? `${easing.label} · ${investorDomainStatus(easing.score).label} (${easing.score})`
+      : base.easing_domain,
+    supply_quantity:
+      integrated.domains?.DS?.score != null && integrated.domains?.DQ?.score != null
+        ? `신용 공급 ${integrated.domains.DS.score} · 대출 규모 ${integrated.domains.DQ.score}`
+        : base.supply_quantity,
+    realized:
+      integrated.domains?.DR?.score != null
+        ? `실제 부실 ${integrated.domains.DR.score}`
+        : base.realized,
+    liquidity:
+      integrated.liquidity_environment?.sofr?.latest != null
+        ? `SOFR ${integrated.liquidity_environment.sofr.latest}% · ON RRP ${
+            integrated.liquidity_environment.on_rrp?.latest_billions != null
+              ? `${integrated.liquidity_environment.on_rrp.latest_billions.toFixed(2)}B`
+              : "—"
+          } (별도 참고)`
+        : base.liquidity,
+    conflict_plain: conflict,
+    limits: [
+      integrated.core_risk?.calibration_status === "NOT_CALIBRATED"
+        ? "미보정 점수로 확정 등급·매매 신호를 만들지 않습니다."
+        : null,
+      "단기 유동성(SOFR·ON RRP)은 신용점수와 합산하지 않습니다.",
+      "관측 시점이 지표마다 다를 수 있습니다.",
+      "과거 점수는 현재와 산출 조건이 다를 수 있어 직접 비교에 주의가 필요합니다.",
+    ].filter(Boolean),
+    next_watch: [
+      weakest ? `${weakest.label} 재확인` : null,
+      "C&I 연체·상각 추이",
+      "SOFR·ON RRP 동행 여부",
+    ].filter(Boolean),
+  }
+}
+
+function toneFromInvestor(tone) {
+  if (tone === "red") return "red"
+  if (tone === "yellow") return "orange"
+  if (tone === "green") return "green"
+  return "muted"
 }
 
 function resolveCoreFeedBadge(core, transport) {
@@ -594,6 +749,30 @@ function coveragePct(core) {
     return Math.round((Number(core.confidence.coverage_domains) / 3) * 100)
   }
   return null
+}
+
+function coverageLabel(core) {
+  const cov = core?.coverage
+  if (cov?.status === "OK" || cov?.domains) {
+    const d = cov.domains || {}
+    const n = [d.supply, d.quantity, d.realized].filter(Boolean).length
+    return `영역 확보: ${n}/3`
+  }
+  if (core?.confidence?.coverage_domains != null) {
+    const n = Number(core.confidence.coverage_domains)
+    if (Number.isFinite(n)) return `영역 확보: ${n}/3`
+  }
+  return "영역 확보: —"
+}
+
+function checklistUiGroupLabel(state) {
+  if (state === "FLAGGED" || state === "CLEAR" || state === "WATCH") {
+    return "참고 신호"
+  }
+  if (state === "INSUFFICIENT_DATA" || state === "UNAVAILABLE" || state === "MISSING") {
+    return "미확인 항목"
+  }
+  return "관측 확인"
 }
 
 function mapCoreToDiagramActive(rCore, stepId) {
@@ -661,4 +840,78 @@ function toneFromStatus(status) {
   if (status === "WATCH") return "yellow"
   if (status === "CONTAINED") return "green"
   return "muted"
+}
+
+
+function buildGovReferenceView(gov) {
+  if (!gov || !gov.ready) {
+    return {
+      ready: false,
+      into_r_core: false,
+      connected: gov?.connected || { fdic: false, treasury: false, sec: false },
+      rows: [],
+      notes: ["정부 공개 참고 데이터 미연결"],
+    }
+  }
+  const rows = (gov.indicators || []).map((row) => ({
+    id: row.id,
+    label: row.label,
+    provider: row.provider,
+    domainRole: row.domain_role,
+    valueDisplay: formatGovObservationDisplay(row),
+    observationValue: row.observation_value,
+    riskScore: null,
+    observationDate: row.observation_date,
+    publicationDate: row.publication_date,
+    retrievalDate: row.retrieved_at ? String(row.retrieved_at).slice(0, 10) : null,
+    source: row.source,
+    qualityStatus: row.quality_status || "NON_STRICT_PIT",
+    calibrationStatus: row.calibration_status || "NOT_CALIBRATED",
+    rightsStatus: row.rights_status || "RIGHTS_CONDITIONAL",
+    statusLabel: row.status || "—",
+    note: row.note,
+    intoRcore: false,
+    ticker: row.ticker || null,
+  }))
+  return {
+    ready: true,
+    into_r_core: false,
+    feed_status: gov.feed_status,
+    connected: gov.connected,
+    providers: gov.providers,
+    domain_mapping: gov.domain_mapping,
+    rows,
+    notes: gov.notes || [],
+  }
+}
+
+
+function buildIntegrationReadinessView(integration) {
+  const r = integration?.readiness || null
+  if (!r) {
+    return {
+      ready: false,
+      verdict: "UNKNOWN",
+      verdict_ko: "통합·보정 준비도 미산출",
+      gates: [],
+      tip: null,
+      catalog: null,
+    }
+  }
+  const ready = r.readiness || {}
+  return {
+    ready: true,
+    verdict: r.verdict,
+    verdict_ko: r.verdict_ko,
+    tip: r.tip,
+    history: r.history,
+    reference_layers: r.reference_layers,
+    readiness: ready,
+    gates: Array.isArray(r.gates) ? r.gates : [],
+    missing_for_calibration_start: r.missing_for_calibration_start || [],
+    missing_for_product_promotion: r.missing_for_product_promotion || [],
+    next_implementation: r.next_implementation || [],
+    catalog: integration.catalog || null,
+    scores_unchanged: r.scores_unchanged !== false,
+  }
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": "core_risk-snapshot-0.1.0",
-  "generated_at": "2026-11-27T08:59:34.187Z",
+  "generated_at": "2026-11-29T14:36:16.543Z",
   "feed_status": "VERIFIED_PRODUCT_FEED",
   "verification": {
     "verified": true,
@@ -28,17 +28,17 @@
       {
         "ok": true,
         "code": "SERIES_PRESENT",
-        "detail": "H8_LEVEL:2811"
+        "detail": "H8_LEVEL:2812"
       },
       {
         "ok": true,
         "code": "SERIES_PRESENT",
-        "detail": "H8_YOY:2759"
+        "detail": "H8_YOY:2760"
       },
       {
         "ok": true,
         "code": "SERIES_PRESENT",
-        "detail": "H8_WOW:2810"
+        "detail": "H8_WOW:2811"
       },
       {
         "ok": true,
@@ -104,7 +104,7 @@
     "feed_status": "VERIFIED_PRODUCT_FEED",
     "as_of": "2026-06-30",
     "observation_period": "2026-06-30",
-    "retrieval_date": "2026-11-27",
+    "retrieval_date": "2026-11-29",
     "R_core": 60,
     "r_status": "OK",
     "domain_scores": {
@@ -127,56 +127,152 @@
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "STANDARDS_LM"
+        "short_key": "STANDARDS_LM",
+        "observation_date": "2026-06-30",
+        "observation_value": 8.1,
+        "tip_value": 8.1,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-03",
+        "publication_source": "https://www.federalreserve.gov/data/documents/sloos-202607.pdf",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_SUPPLY_SLOOS_CI_STANDARDS_SMALL": {
         "score": 49,
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "STANDARDS_SMALL"
+        "short_key": "STANDARDS_SMALL",
+        "observation_date": "2026-06-30",
+        "observation_value": 6.6,
+        "tip_value": 6.6,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-03",
+        "publication_source": "https://www.federalreserve.gov/data/documents/sloos-202607.pdf",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_SUPPLY_SLOOS_CI_DEMAND_LARGE_MEDIUM": {
         "score": 24,
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "DEMAND_LM"
+        "short_key": "DEMAND_LM",
+        "observation_date": "2026-06-30",
+        "observation_value": 4.8,
+        "tip_value": -4.8,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-03",
+        "publication_source": "https://www.federalreserve.gov/data/documents/sloos-202607.pdf",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_SUPPLY_SLOOS_CI_DEMAND_SMALL": {
         "score": 31,
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "DEMAND_SMALL"
+        "short_key": "DEMAND_SMALL",
+        "observation_date": "2026-06-30",
+        "observation_value": 0,
+        "tip_value": 0,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-03",
+        "publication_source": "https://www.federalreserve.gov/data/documents/sloos-202607.pdf",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_REALIZED_CI_DELINQUENCY_SA": {
         "score": 69,
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "DELINQUENCY"
+        "short_key": "DELINQUENCY",
+        "observation_date": "2026-06-30",
+        "observation_value": 1.27,
+        "tip_value": 1.27,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-25",
+        "publication_source": "https://www.federalreserve.gov/datadownload/Choose.aspx?rel=CHGDEL",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_REALIZED_CI_CHARGEOFF_SA": {
         "score": 93,
         "status": "OK",
         "n": 40,
         "reason": null,
-        "short_key": "CHARGEOFF"
+        "short_key": "CHARGEOFF",
+        "observation_date": "2026-06-30",
+        "observation_value": 0.58,
+        "tip_value": 0.58,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-08-25",
+        "publication_source": "https://www.federalreserve.gov/datadownload/Choose.aspx?rel=CHGDEL",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_QUANTITY_H8_CI_YOY_52W": {
         "score": 24,
         "status": "OK",
         "n": 522,
         "reason": null,
-        "short_key": "H8_YOY"
+        "short_key": "H8_YOY",
+        "observation_date": "2026-06-24",
+        "observation_value": 8.084176657732423,
+        "tip_value": -8.084176657732423,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-07-02",
+        "publication_source": "https://www.federalreserve.gov/releases/h8/20260702/",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       },
       "CREDIT_QUANTITY_H8_CI_LOANS_SA": {
         "score": 22,
         "status": "OK",
         "n": 522,
         "reason": null,
-        "short_key": "H8_LEVEL_GROWTH"
+        "short_key": "H8_LEVEL_GROWTH",
+        "observation_date": "2026-06-24",
+        "observation_value": 0.2591171950657549,
+        "tip_value": -0.2591171950657549,
+        "quality_status": "NON_STRICT_PIT",
+        "calibration_status": "NOT_CALIBRATED",
+        "rights_status": "RIGHTS_CONDITIONAL",
+        "source": "Federal Reserve Board (DDP/HTML)",
+        "publication_date": "2026-07-02",
+        "publication_source": "https://www.federalreserve.gov/releases/h8/20260702/",
+        "vintage_date": null,
+        "release_evidence_status": "RELEASE_DATE_VERIFIED",
+        "pit_item_status": "RELEASE_DATE_ONLY"
       }
     },
     "window_years_candidate": 10,
@@ -188,10 +284,11 @@
     "pit_class": "NON_STRICT_PIT",
     "confidence": {
       "pit_class": "NON_STRICT_PIT",
-      "release_date_known": false,
+      "release_date_known": true,
       "coverage_domains": 3,
       "r_status": "OK",
-      "risk_coupled": false
+      "risk_coupled": false,
+      "vintage_date_known": false
     },
     "conflict_flags": [
       {
@@ -264,23 +361,23 @@
       "n_future_vs_retrieval": 1
     },
     "H8_LEVEL": {
-      "n": 2811,
+      "n": 2812,
       "first": "1973-01-03",
-      "last": "2026-11-11",
+      "last": "2026-11-18",
       "n_2011_2017": 365,
       "n_future_vs_retrieval": 0
     },
     "H8_YOY": {
-      "n": 2759,
+      "n": 2760,
       "first": "1974-01-02",
-      "last": "2026-11-11",
+      "last": "2026-11-18",
       "n_2011_2017": 365,
       "n_future_vs_retrieval": 0
     },
     "H8_WOW": {
-      "n": 2810,
+      "n": 2811,
       "first": "1973-01-10",
-      "last": "2026-11-11",
+      "last": "2026-11-18",
       "n_2011_2017": 365,
       "n_future_vs_retrieval": 0
     },

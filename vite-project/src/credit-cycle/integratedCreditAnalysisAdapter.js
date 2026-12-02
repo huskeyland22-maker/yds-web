@@ -10,6 +10,8 @@ import {
   loadCoreDomainHistory,
   buildFeatureDateMeta,
 } from "./coreDomainHistoryAdapter.js"
+import { loadGovPublicReference } from "./govPublicReferenceAdapter.js"
+import { buildCoreIntegrationReadiness } from "./coreIntegrationReadinessAdapter.js"
 
 const FEATURE_LABELS = {
   CREDIT_SUPPLY_SLOOS_CI_STANDARDS_LARGE_MEDIUM: "SLOOS 기준(대중견)",
@@ -30,6 +32,7 @@ export function buildIntegratedCreditAnalysis(parts = {}) {
   const liq = parts.liquidity || null
   const cci = parts.cciModel || null
   const domainHistory = parts.domainHistory || null
+  const govReference = parts.govReference || null
   const featureDates = buildFeatureDateMeta(
     parts.panelQuality || null,
     core?.retrieval_date || parts.coreModel?.refresh?.last_success_collection || null,
@@ -102,6 +105,13 @@ export function buildIntegratedCreditAnalysis(parts = {}) {
   }
 
   const checklist = buildCoreLiquidityChecklist(domains, liq)
+  const integration_readiness = buildCoreIntegrationReadiness({
+    coreModel: parts.coreModel || null,
+    govReference,
+    domainHistory,
+    liquidity: liq,
+    coreSnapshotRaw: parts.coreSnapshotRaw || null,
+  })
 
   const insight = {
     core_level:
@@ -126,6 +136,9 @@ export function buildIntegratedCreditAnalysis(parts = {}) {
       liq?.rights?.sofr === "RIGHTS_CONDITIONAL" ? "SOFR/ON RRP RIGHTS_CONDITIONAL" : null,
       "λ=0 · D_liquidity ∉ R_core",
       "CCI ≠ CORE",
+      govReference?.ready
+        ? "FDIC/Treasury/SEC = 참고 레이어 · R_core 미합산"
+        : null,
     ].filter(Boolean),
     next_watch: [
       weakest ? `${weakest.label} 재확인` : "CORE 도메인 커버리지 확인",
@@ -151,6 +164,8 @@ export function buildIntegratedCreditAnalysis(parts = {}) {
     core_refresh: parts.coreModel?.refresh || null,
     liquidity_environment: liq,
     core_domain_history: domainHistory,
+    gov_reference: govReference,
+    integration_readiness,
     feature_dates: featureDates,
     date_split: dateSplit,
     domains,
@@ -179,19 +194,22 @@ export function buildIntegratedCreditAnalysis(parts = {}) {
 }
 
 export async function loadIntegratedCreditAnalysis() {
-  const [coreModel, liquidity, cciModel, domainHistory] = await Promise.all([
+  const [coreModel, liquidity, cciModel, domainHistory, govReference] = await Promise.all([
     loadCoreRiskProductModel().catch(() => null),
     loadLiquidityEnvironment().catch(() => null),
     loadCreditCycleUiModel().catch(() => null),
     loadCoreDomainHistory().catch(() => null),
+    loadGovPublicReference().catch(() => null),
   ])
   let panelQuality = null
+  let coreSnapshotRaw = null
   try {
     const snapRes = await fetch("/credit-cycle/core-r-core-snapshot.json", {
       cache: "no-store",
     })
     if (snapRes.ok) {
       const snap = await snapRes.json()
+      coreSnapshotRaw = snap
       panelQuality = snap?.panel_quality || null
     }
   } catch {
@@ -203,6 +221,8 @@ export async function loadIntegratedCreditAnalysis() {
     cciModel,
     domainHistory,
     panelQuality,
+    govReference,
+    coreSnapshotRaw,
   })
 }
 
@@ -218,13 +238,25 @@ function pickFeatures(core, ids, featureDates = {}) {
       status: row?.status || (row ? "OK" : "NO_DATA"),
       n: row?.n ?? null,
       reason: row?.reason ?? null,
-      observation_date: dates.observation_date || core?.as_of || null,
-      retrieval_date: dates.retrieval_date || core?.retrieval_date || null,
-      release_date: dates.release_date ?? null,
-      source: dates.source || "Federal Reserve Board",
+      // Prefer scored tip observation over panel series-last (avoids future SLOOS period).
+      observation_date:
+        row?.observation_date || dates.observation_date || core?.as_of || null,
+      observation_value:
+        row?.observation_value != null && Number.isFinite(Number(row.observation_value))
+          ? Number(row.observation_value)
+          : null,
+      tip_value: row?.tip_value ?? null,
+      retrieval_date:
+        row?.retrieval_date || dates.retrieval_date || core?.retrieval_date || null,
+      release_date: row?.publication_date ?? dates.release_date ?? null,
+      publication_date: row?.publication_date ?? dates.release_date ?? null,
+      source: row?.source || dates.source || "Federal Reserve Board (DDP/HTML)",
       freshness: dates.freshness || null,
-      quality: dates.quality || core?.pit_class || "NON_STRICT_PIT",
-      rights_status: dates.rights_status || "RIGHTS_PASS",
+      quality: row?.quality_status || dates.quality || core?.pit_class || "NON_STRICT_PIT",
+      quality_status: row?.quality_status || "NON_STRICT_PIT",
+      calibration_status:
+        row?.calibration_status || core?.calibration_status || "NOT_CALIBRATED",
+      rights_status: row?.rights_status || dates.rights_status || "RIGHTS_CONDITIONAL",
     }
   })
 }
@@ -273,7 +305,7 @@ function buildCoreLiquidityChecklist(domains, liq) {
     },
     {
       id: "liquidity_cross",
-      label: "유동성 환경 변화·CORE 충돌",
+      label: "유동성 환경과 CORE 위험의 동반 변화",
       feature: null,
       liquidity: liq,
     },
@@ -282,20 +314,20 @@ function buildCoreLiquidityChecklist(domains, liq) {
   return items.map((item) => {
     if (item.id === "liquidity_cross") {
       if (!liq || liq.D_liquidity?.status === "INSUFFICIENT_DATA") {
-        return { ...item, state: "INSUFFICIENT_DATA", stateLabel: "데이터 부족" }
+        return { ...item, state: "INSUFFICIENT_DATA", stateLabel: "미확인" }
       }
       if (liq.co_movement?.status === "DIVERGE") {
-        return { ...item, state: "WATCH", stateLabel: "주의 · 비동행 관찰" }
+        return { ...item, state: "WATCH", stateLabel: "주의 · 동행 여부 관찰" }
       }
-      return { ...item, state: "CLEAR", stateLabel: "분리 관찰 · 확정 신호 아님" }
+      return { ...item, state: "CLEAR", stateLabel: "별도 관찰 · 매매 신호 아님" }
     }
     const score = item.feature?.score
     if (score == null) {
-      return { ...item, state: "INSUFFICIENT_DATA", stateLabel: "데이터 부족" }
+      return { ...item, state: "INSUFFICIENT_DATA", stateLabel: "미확인" }
     }
-    if (score >= 70) return { ...item, state: "FLAGGED", stateLabel: "확인됨(점수 높음·미보정)" }
+    if (score >= 70) return { ...item, state: "FLAGGED", stateLabel: "주의 높음(참고·미보정)" }
     if (score >= 45) return { ...item, state: "WATCH", stateLabel: "주의" }
-    return { ...item, state: "CLEAR", stateLabel: "완화·낮음 쪽" }
+    return { ...item, state: "CLEAR", stateLabel: "상대적 완화" }
   })
 }
 
