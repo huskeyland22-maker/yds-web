@@ -5,7 +5,9 @@ import {
   resolveBuyStrategyPhaseId,
 } from "../../content/ydsBuyStrategyContent.js"
 import { useBuyStrategyPanicData } from "../../hooks/useBuyStrategyPanicData.js"
-import YdsPositionGauge from "../home/YdsPositionGauge.jsx"
+import { loadCreditCycleUiModel } from "../../credit-cycle/creditCycleBridge.js"
+import { buildCreditPositionGaugeModel } from "../../content/ydsPositionGaugeModel.js"
+import { REGIME_SHORT_KO } from "../../credit-cycle/creditCycleContent.js"
 import { fetchDailyBottomBuySnapshot } from "../../utils/dailyBottomBuyApi.js"
 import {
   applyEquityDailyBottomBuyAccess,
@@ -41,6 +43,8 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
   const [equityFilter, setEquityFilter] = useState("all")
   const [equityViews, setEquityViews] = useState(null)
   const [equityState, setEquityState] = useState("loading")
+  const [creditModel, setCreditModel] = useState(null)
+  const [creditState, setCreditState] = useState("loading")
 
   useEffect(() => {
     if (!authReady || membershipLoading) return undefined
@@ -114,6 +118,27 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     }
   }, [authReady, membershipLoading, analysisAllowed])
 
+  useEffect(() => {
+    let cancelled = false
+    setCreditState("loading")
+    loadCreditCycleUiModel()
+      .then((dto) => {
+        if (!cancelled) {
+          setCreditModel(dto)
+          setCreditState("ready")
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCreditModel(null)
+          setCreditState("error")
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const etfRows = useMemo(() => {
     const all = Array.isArray(etfPayload?.all) ? etfPayload.all : []
     return all.map((card) => {
@@ -171,14 +196,14 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     return equityRows
   }, [equityFilter, equityRows, equityStrong, equityZone])
 
-  const panicBuyCount =
-    panic.loading || (!panic.panicData && panic.apiState === "loading")
+  const panicCountReady = !(panic.loading || (panic.apiState === "loading" && !panic.panicData && !panic.displayPanic))
+  const panicBuyCount = !panicCountReady
+    ? null
+    : panic.score == null
       ? null
-      : panic.score == null
-        ? null
-        : panic.dca?.stage > 0
-          ? panic.dca.stage
-          : 0
+      : panic.dca?.stage > 0
+        ? panic.dca.stage
+        : 0
 
   const phaseId = resolveBuyStrategyPhaseId(panic.score)
   const today = useMemo(
@@ -194,23 +219,58 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     [panic.score, panic.dca, etfBuyCount, equityBuyCount, etfState, equityState],
   )
 
+  const scoreReady = panic.score != null && Number.isFinite(Number(panic.score))
+  const volatilityPass = panic.vix != null && Number(panic.vix) >= 25
+  const sentimentPass = panic.cnn != null && Number(panic.cnn) <= 25
   const panicChecks = [
     {
       id: "score",
-      label: "패닉지수 50 이상 (1차 구간)",
-      pass: panic.score != null && panic.score >= 50,
+      label: scoreReady ? `패닉 점수 ${Math.round(Number(panic.score))}/100` : "패닉 점수 판단 유보",
+      pass: scoreReady && Number(panic.score) >= 50,
     },
     {
-      id: "vix",
-      label: "VIX 25 이상",
-      pass: panic.vix != null && Number(panic.vix) >= 25,
+      id: "volatility",
+      label: volatilityPass ? "변동성 조건 충족" : "변동성 조건 미충족",
+      pass: volatilityPass,
     },
     {
-      id: "cnn",
-      label: "CNN Fear & Greed 25 이하",
-      pass: panic.cnn != null && Number(panic.cnn) <= 25,
+      id: "sentiment",
+      label: sentimentPass ? "심리 조건 충족" : "심리 조건 미충족",
+      pass: sentimentPass,
     },
   ]
+  const gaugeModel = panic.gauge
+    ? {
+        ...panic.gauge,
+        emptyHint: "세 핵심 지표가 모두 있어야 점수를 표시합니다.",
+        footnotes: ["신용 사이클과 합산하지 않음"],
+      }
+    : null
+  const creditGauge = buildCreditPositionGaugeModel(
+    creditState === "loading"
+      ? { loading: true }
+      : creditModel
+        ? {
+            cci: creditModel.cci,
+            cciDisplay: creditModel.cci == null ? "—" : String(creditModel.cci),
+            regime: creditModel.regime?.id || creditModel.regime?.label || creditModel.regime || null,
+            asOf: creditModel.asOf,
+            hold: creditModel.hold,
+            pitLabel: creditModel.pitLabel,
+            statusLabel: creditModel.statusLabel,
+            testSeedOnly: creditModel.testSeedOnly,
+          }
+        : null,
+  )
+  const creditRegime = creditGauge.stageLabel
+  const creditTitle =
+    creditState === "error"
+      ? "조회 실패"
+      : (creditRegime && REGIME_SHORT_KO[creditRegime]) || creditRegime || creditGauge.emptyLabel || "판단 유보"
+  const creditBlurb =
+    creditState === "error"
+      ? "신용 사이클 결과를 불러오지 못했습니다."
+      : creditGauge.stageBlurb || "공식 국면이 확정되지 않았습니다."
 
   const panicHeadline =
     panic.loading
@@ -222,79 +282,86 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
           : "패닉 분할매수 대기 구간입니다."
 
   return (
-    <div className="yds-bs__overview" aria-label="패닉 매수 대시보드">
-      <section className="yds-bs__row yds-bs__row--3" aria-label="패닉과 매수 기회">
-        <article className="yds-bs__card yds-bs__card--panic-hero">
+    <div className="yds-bs-dash" aria-label="저점 매수 종합 대시보드">
+      <section className="yds-bs-dash__row yds-bs-dash__row--top">
+        <article className="yds-bs__card yds-bs-dash__panic">
           <h2>시장 패닉 지수</h2>
-          <div className="yds-bs__gauge-block">
-            <YdsPositionGauge model={panic.gauge} title="패닉 지수" size="panel" />
+          <div className="yds-bs-dial" data-ready={gaugeModel?.ready ? "true" : "false"}>
+            <div
+              className="yds-bs-dial__arc"
+              style={{ "--yds-dial-deg": `${gaugeModel?.deg ?? 0}deg` }}
+              aria-hidden
+            />
+            <div className="yds-bs-dial__read">
+              <strong>
+                {gaugeModel?.ready ? gaugeModel.scoreDisplay : "—"}
+                <small>/100</small>
+              </strong>
+              <span>{gaugeModel?.stageLabel || gaugeModel?.emptyLabel || "판단 유보"}</span>
+            </div>
           </div>
+          <p className="yds-bs-dash__blurb">{gaugeModel?.stageBlurb || gaugeModel?.emptyHint || "점수 확인 중"}</p>
+        </article>
+
+        <article className="yds-bs__card yds-bs-dash__credit">
+          <h2>신용 사이클</h2>
+          <p className={`yds-bs-dash__status${creditGauge.ready ? " is-ready" : ""}`}>{creditTitle}</p>
+          <p className="yds-bs-dash__blurb">{creditBlurb}</p>
+          <p className="yds-bs__muted">신용 여건 · Panic과 합산하지 않음</p>
         </article>
 
         <article className="yds-bs__card">
+          <h2>DBB 매수 기회 요약</h2>
+          <div className="yds-bs-dash__counts">
+            <button type="button" className="is-panic" onClick={() => onOpenTab?.("panic")}>
+              <CountValue ready={panicCountReady} value={panicBuyCount} />
+              <span>패닉 매수</span>
+            </button>
+            <button type="button" className="is-etf" onClick={() => onOpenTab?.("etf")}>
+              <CountValue ready={etfState === "ready"} value={etfBuyCount} />
+              <span>ETF 매수</span>
+            </button>
+            <button type="button" className="is-equity" onClick={() => onOpenTab?.("equity")}>
+              <CountValue ready={equityState === "ready"} value={equityBuyCount} />
+              <span>개별 종목</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <section className="yds-bs-dash__row yds-bs-dash__row--mid">
+        <article className="yds-bs__card yds-bs-dash__story">
           <h2>패닉 매수</h2>
-          <p className="yds-bs__panic-copy">{panicHeadline}</p>
+          <p className="yds-bs-dash__kicker">시장 공포 기반</p>
+          <p className="yds-bs-dash__headline">{panicHeadline}</p>
+          <p className="yds-bs-dash__blurb">
+            패닉 점수가 매수 구간에 들어올 때 분할 매수를 검토합니다. 자동 주문은 없습니다.
+          </p>
           <ul className="yds-bs__check-list">
             {panicChecks.map((row) => (
               <li key={row.id} className={row.pass ? "is-pass" : ""}>
                 <span className="yds-bs__check-mark" aria-hidden>
-                  ✓
+                  {row.pass ? "✓" : "·"}
                 </span>
                 <span>{row.label}</span>
               </li>
             ))}
           </ul>
-          <div className="yds-bs__strategy-box">
-            <strong>{panic.dca?.bandLabel || "[ 매수 대기 ]"}</strong>
-            <p>
+          <div className="yds-bs-dash__plan">
+            <strong>{panic.dca?.stage >= 1 ? "실행 구간" : "매수 대기"}</strong>
+            <p>{panic.dca?.bandLabel || "판단 유보"}</p>
+            <span>
               {panic.dca?.stage >= 1
-                ? `${panic.dca.addLabel} ${panic.dca.addPct}% · 누적 ${panic.dca.cumulativePct}% (참고 비중 40/27/33 · 과거 성과 검증 아님)`
-                : "패닉 분할매수 조건 미충족 · 자동 주문 없음"}
-            </p>
+                ? `${panic.dca.addLabel} ${panic.dca.addPct}% · 누적 ${panic.dca.cumulativePct}%`
+                : "분할 매수 조건 미충족"}
+            </span>
           </div>
         </article>
 
-        <article className="yds-bs__card">
-          <h2>DBB 매수 기회 요약</h2>
-          <div className="yds-bs__opp-grid">
-            <button type="button" className="yds-bs__opp yds-bs__opp--panic" onClick={() => onOpenTab?.("panic")}>
-              <span className="yds-bs__opp-count">
-                <CountValue ready={panicBuyCount != null} value={panicBuyCount} />
-              </span>
-              <span className="yds-bs__opp-label">패닉 매수 건</span>
-            </button>
-            <button type="button" className="yds-bs__opp yds-bs__opp--etf" onClick={() => onOpenTab?.("etf")}>
-              <span className="yds-bs__opp-count">
-                <CountValue ready={etfState === "ready"} value={etfBuyCount} />
-              </span>
-              <span className="yds-bs__opp-label">ETF 매수 건</span>
-            </button>
-            <button
-              type="button"
-              className="yds-bs__opp yds-bs__opp--equity"
-              onClick={() => onOpenTab?.("equity")}
-            >
-              <span className="yds-bs__opp-count">
-                <CountValue ready={equityState === "ready"} value={equityBuyCount} />
-              </span>
-              <span className="yds-bs__opp-label">개별 종목 매수 건</span>
-            </button>
-          </div>
-          <p className="yds-bs__muted" style={{ marginTop: "0.65rem" }}>
-            패닉·ETF·개별 신호는 합산하지 않습니다.
-          </p>
-        </article>
-      </section>
-
-      <section className="yds-bs__row yds-bs__row--2" aria-label="저점 매수 신호">
         <article className="yds-bs__card">
           <h2>ETF 저점 매수</h2>
           <div className="yds-bs__filters" role="tablist" aria-label="ETF 필터">
-            <button
-              type="button"
-              className={`yds-bs__filter${etfFilter === "all" ? " is-active" : ""}`}
-              onClick={() => setEtfFilter("all")}
-            >
+            <button type="button" className={`yds-bs__filter${etfFilter === "all" ? " is-active" : ""}`} onClick={() => setEtfFilter("all")}>
               전체 {etfState === "ready" ? etfRows.length : "…"}
             </button>
             <button
@@ -312,47 +379,18 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
               매수 구간 {etfState === "ready" ? etfZone.length : "…"}
             </button>
           </div>
-          <div className="yds-bs__table-wrap">
-            <table className="yds-bs__table">
-              <thead>
-                <tr>
-                  <th>티커</th>
-                  <th>테마</th>
-                  <th>DBB</th>
-                  <th>신호</th>
-                  <th>수익률(1M)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(etfFilter === "all" ? etfVisible.slice(0, 8) : etfVisible).map((row) => (
-                  <tr key={row.symbol}>
-                    <td>{row.symbol}</td>
-                    <td>{row.theme}</td>
-                    <td>{row.dbb}</td>
-                    <td>
-                      <span className={`yds-bs__pill yds-bs__pill--${row.signal.pill}`}>{row.signal.label}</span>
-                    </td>
-                    <td>—</td>
-                  </tr>
-                ))}
-                {etfState === "ready" && !etfVisible.length ? (
-                  <tr>
-                    <td colSpan={5}>표시할 ETF 신호가 없습니다.</td>
-                  </tr>
-                ) : null}
-                {etfState === "loading" ? (
-                  <tr>
-                    <td colSpan={5}>ETF 데이터 준비 중…</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-          {etfState === "ready" && etfRows.length > 8 && etfFilter === "all" ? (
-            <p className="yds-bs__muted" style={{ marginTop: "0.45rem" }}>
-              전체 {etfRows.length}종은 ETF 매수 탭에서 확인
-            </p>
-          ) : null}
+          <SignalTable
+            rows={(etfFilter === "all" ? etfVisible.slice(0, 6) : etfVisible).map((row) => ({
+              key: row.symbol,
+              name: row.symbol,
+              meta: row.theme,
+              dbb: row.dbb,
+              signal: row.signal,
+            }))}
+            nameLabel="티커"
+            metaLabel="테마"
+            empty={etfState === "ready" ? "표시할 ETF 신호가 없습니다." : "ETF 데이터 준비 중…"}
+          />
         </article>
 
         <article className="yds-bs__card">
@@ -380,74 +418,95 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
               매수 구간 {equityState === "ready" ? equityZone.length : "…"}
             </button>
           </div>
-          <div className="yds-bs__table-wrap">
-            <table className="yds-bs__table">
-              <thead>
-                <tr>
-                  <th>종목</th>
-                  <th>섹터</th>
-                  <th>DBB</th>
-                  <th>신호</th>
-                  <th>수익률(1M)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(equityFilter === "all" ? equityVisible.slice(0, 8) : equityVisible.slice(0, 12)).map((row) => (
-                  <tr key={row.symbol}>
-                    <td>{row.name}</td>
-                    <td>{row.sector}</td>
-                    <td>{row.dbb}</td>
-                    <td>
-                      <span className={`yds-bs__pill yds-bs__pill--${row.signal.pill}`}>{row.signal.label}</span>
-                    </td>
-                    <td>—</td>
-                  </tr>
-                ))}
-                {equityState === "ready" && !equityVisible.length ? (
-                  <tr>
-                    <td colSpan={5}>표시할 개별 종목 신호가 없습니다.</td>
-                  </tr>
-                ) : null}
-                {equityState === "loading" ? (
-                  <tr>
-                    <td colSpan={5}>개별 종목 스캔 중…</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
+          <SignalTable
+            rows={(equityFilter === "all" ? equityVisible.slice(0, 6) : equityVisible.slice(0, 8)).map((row) => ({
+              key: row.symbol,
+              name: row.name,
+              meta: row.sector,
+              dbb: row.dbb,
+              signal: row.signal,
+            }))}
+            nameLabel="종목"
+            metaLabel="섹터"
+            empty={equityState === "ready" ? "표시할 개별 종목 신호가 없습니다." : "개별 종목 스캔 중…"}
+          />
         </article>
       </section>
 
-      <section className="yds-bs__row" aria-label="전략 가이드">
+      <section className="yds-bs-dash__row yds-bs-dash__row--bot">
+        <article className="yds-bs__card">
+          <h2>DBB 종합 신호 추이</h2>
+          <div className="yds-bs-dash__legend">
+            <span className="is-strong">강한 저점 (4/4)</span>
+            <span className="is-zone">매수 구간 (3/4)</span>
+          </div>
+          <p className="yds-bs-dash__empty">일자별 신호 건수 이력이 아직 연결되어 있지 않습니다. 임의 추세는 표시하지 않습니다.</p>
+        </article>
+
         <article className="yds-bs__card">
           <h2>시장 국면 및 투자 전략 가이드</h2>
-          <ul className="yds-bs__chevrons">
+          <ol className="yds-bs-dash__phases">
             {BUY_STRATEGY_PHASE_STEPS.map((step) => (
-              <li
-                key={step.id}
-                className={`is-${step.tone}${phaseId === step.id ? " is-active" : ""}`}
-              >
+              <li key={step.id} className={`is-${step.tone}${phaseId === step.id ? " is-active" : ""}`}>
                 <strong>
-                  {step.label} ({step.en})
+                  {step.label}
+                  <small>{step.en}</small>
                 </strong>
-                {step.blurb}
+                <span>{step.blurb}</span>
+              </li>
+            ))}
+          </ol>
+        </article>
+
+        <article className="yds-bs__card">
+          <h2>오늘의 전략 요약</h2>
+          <ul className="yds-bs-dash__today">
+            {today.lines.map((line) => (
+              <li key={line.id} className={line.ok ? "is-ok" : ""}>
+                {line.text}
               </li>
             ))}
           </ul>
-          <div className="yds-bs__today">
-            <h3>오늘의 전략 요약</h3>
-            <ul>
-              {today.lines.map((line) => (
-                <li key={line.id} className={line.ok ? "" : "is-pending"}>
-                  {line.text}
-                </li>
-              ))}
-            </ul>
-            <p className="yds-bs__body">{today.strategy}</p>
-          </div>
+          <p className="yds-bs-dash__blurb">{today.strategy}</p>
         </article>
       </section>
+    </div>
+  )
+}
+
+function SignalTable({ rows, nameLabel, metaLabel, empty }) {
+  return (
+    <div className="yds-bs__table-wrap">
+      <table className="yds-bs__table">
+        <thead>
+          <tr>
+            <th>{nameLabel}</th>
+            <th>{metaLabel}</th>
+            <th>DBB</th>
+            <th>신호</th>
+            <th>수익률(1M)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length ? (
+            rows.map((row) => (
+              <tr key={row.key}>
+                <td>{row.name}</td>
+                <td>{row.meta}</td>
+                <td>{row.dbb}</td>
+                <td>
+                  <span className={`yds-bs__pill yds-bs__pill--${row.signal.pill}`}>{row.signal.label}</span>
+                </td>
+                <td>—</td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={5}>{empty}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
     </div>
   )
 }

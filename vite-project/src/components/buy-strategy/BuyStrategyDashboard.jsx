@@ -21,7 +21,6 @@ const TAB_IDS = new Set(BUY_STRATEGY_TABS.map((t) => t.id))
 
 function resolveTab(raw, fallback = BUY_STRATEGY_DEFAULT_TAB) {
   const id = String(raw || "").trim()
-  if (id === "overview") return BUY_STRATEGY_DEFAULT_TAB
   return TAB_IDS.has(id) ? id : fallback
 }
 
@@ -161,7 +160,7 @@ export default function BuyStrategyDashboard({ initialTab = BUY_STRATEGY_DEFAULT
       </nav>
 
       <div className="yds-bs__panel">
-        {tab === "panic" ? <DbbPanicBuyDashboard onOpenTab={openTab} /> : null}
+        {tab === "overview" || tab === "panic" ? <DbbPanicBuyDashboard onOpenTab={openTab} /> : null}
         {tab === "etf" ? (
           <div className="yds-bs__embedded">
             <DailyBottomBuyPage embedded />

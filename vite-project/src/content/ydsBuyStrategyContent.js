@@ -4,6 +4,7 @@
  */
 
 export const BUY_STRATEGY_TABS = [
+  { id: "overview", label: "종합 대시보드" },
   { id: "panic", label: "패닉 매수" },
   { id: "etf", label: "ETF 매수" },
   { id: "equity", label: "개별 종목 매수" },
@@ -11,13 +12,13 @@ export const BUY_STRATEGY_TABS = [
   { id: "validation", label: "성과 검증" },
 ]
 
-export const BUY_STRATEGY_DEFAULT_TAB = "panic"
+export const BUY_STRATEGY_DEFAULT_TAB = "overview"
 
 export const BUY_STRATEGY_TITLE = "저점 매수 전략"
 export const BUY_STRATEGY_TITLE_EN = "(DBB)"
 /** Three engines / two buy paths — not a DBB third tranche. See docs/dbb-strategy-baseline.md */
 export const BUY_STRATEGY_SUBTITLE =
-  "패닉 공포 매수와 조정(DBB) 매수를 분리해 확인하는 저점 매수 허브"
+  "시장의 공포와 조정을 기회로 바꾸는 3단계 매수 시스템"
 
 /** 시장 국면 가이드 4단 — Panic 축만. */
 export const BUY_STRATEGY_PHASE_STEPS = [
@@ -95,7 +96,7 @@ export function buildBuyStrategyTodaySummary(input) {
       ok: panicReady,
       text: panicReady
         ? `패닉지수 ${Math.round(Number(score))} · ${phase?.label || "—"}`
-        : "패닉지수 판단 유보 (VIX·CNN·Put/Call)",
+        : "패닉지수 판단 유보",
     },
     {
       id: "etf",
