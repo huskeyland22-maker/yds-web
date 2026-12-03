@@ -9,6 +9,13 @@ import { loadCreditCycleUiModel } from "../../credit-cycle/creditCycleBridge.js"
 import { buildCreditPositionGaugeModel } from "../../content/ydsPositionGaugeModel.js"
 import { REGIME_SHORT_KO } from "../../credit-cycle/creditCycleContent.js"
 import { fetchDailyBottomBuySnapshot } from "../../utils/dailyBottomBuyApi.js"
+import { resolveBuyStrategyHeaderAsOf } from "../../utils/dailyBottomBuyHeaderAsOf.js"
+import {
+  DBB_SIGNAL_EQUITY_UNIVERSE,
+  DBB_SIGNAL_ETF_UNIVERSE,
+  readDbbSignalDailyHistory,
+  saveDbbSignalDay,
+} from "../../utils/dbbSignalDailyHistory.js"
 import {
   applyEquityDailyBottomBuyAccess,
   fetchEquityDailyBottomBuy,
@@ -55,6 +62,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
   const [creditModel, setCreditModel] = useState(null)
   const [creditState, setCreditState] = useState("loading")
   const [returnBySymbol, setReturnBySymbol] = useState({})
+  const [signalHistory, setSignalHistory] = useState(() => readDbbSignalDailyHistory())
 
   useEffect(() => {
     if (!authReady || membershipLoading) return undefined
@@ -237,6 +245,20 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     if (equityFilter === "zone") return equityZone
     return equityRows
   }, [equityFilter, equityRows, equityStrong, equityZone])
+
+  useEffect(() => {
+    if (etfState !== "ready" || equityState !== "ready") return
+    if (etfRows.length !== DBB_SIGNAL_ETF_UNIVERSE || equityRows.length !== DBB_SIGNAL_EQUITY_UNIVERSE) return
+    const asOf = resolveBuyStrategyHeaderAsOf(etfPayload)
+    if (asOf.kind !== "observation" || !asOf.asOf) return
+    setSignalHistory(
+      saveDbbSignalDay({
+        date: asOf.asOf,
+        strong: etfStrong.length + equityStrong.length,
+        zone: etfZone.length + equityZone.length,
+      }),
+    )
+  }, [etfState, equityState, etfRows.length, equityRows.length, etfPayload, etfStrong, etfZone, equityStrong, equityZone])
 
   const panicCountReady = !(panic.loading || (panic.apiState === "loading" && !panic.panicData && !panic.displayPanic))
   const panicBuyCount = !panicCountReady
@@ -484,7 +506,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
             <span className="is-strong">강한 저점 (4/4)</span>
             <span className="is-zone">매수 구간 (3/4)</span>
           </div>
-          <p className="yds-bs-dash__empty">일자별 신호 건수 이력이 아직 연결되어 있지 않습니다. 임의 추세는 표시하지 않습니다.</p>
+          <SignalTrend rows={signalHistory} />
         </article>
 
         <article className="yds-bs__card">
@@ -515,6 +537,39 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
         </article>
       </section>
     </div>
+  )
+}
+
+function SignalTrend({ rows }) {
+  if (!rows.length) {
+    return (
+      <p className="yds-bs-dash__empty">
+        저장된 날짜별 DBB 신호 건수가 없습니다. 관측되지 않은 과거 추세는 표시하지 않습니다.
+      </p>
+    )
+  }
+  const max = Math.max(1, ...rows.flatMap((row) => [row.strong, row.zone]))
+  return (
+    <>
+      <div className="yds-bs-trend" role="img" aria-label="DBB 일별 신호 건수">
+        {rows.map((row) => (
+          <div key={row.date} className="yds-bs-trend__day">
+            <div className="yds-bs-trend__bars">
+              <span className="is-strong" style={{ height: `${(row.strong / max) * 100}%` }}>
+                <b>{row.strong}</b>
+              </span>
+              <span className="is-zone" style={{ height: `${(row.zone / max) * 100}%` }}>
+                <b>{row.zone}</b>
+              </span>
+            </div>
+            <span className="yds-bs-trend__date">{row.date.slice(5)}</span>
+          </div>
+        ))}
+      </div>
+      <p className="yds-bs-dash__empty">
+        공통 저장 이력은 아직 없습니다. 이 브라우저에서 확인한 ETF 15종과 개별 종목 20종의 날짜만 표시합니다.
+      </p>
+    </>
   )
 }
 
