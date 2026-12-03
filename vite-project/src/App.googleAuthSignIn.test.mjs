@@ -168,9 +168,13 @@ test("login branches popup and redirect without changing the auth listener", () 
   assert.match(login, /signInWithPopup\(auth, provider\)/)
   assert.match(login, /googleLoginFailureAlertMessage\(/)
   assert.match(source, /signInWithPopup\(auth, provider\)/)
-  assert.match(source, /settleGoogleRedirectSignIn\(auth\)\.then\(\(user\) =>/)
-  assert.match(source, /setUser\(user\)/)
-  assert.match(source, /if \(redirectUser && auth\.currentUser\)/)
+  // Redirect settlement must not wipe an in-flight Firebase restore: settle first,
+  // then flip redirectSettled and publish auth.currentUser (listener remains SoT).
+  assert.match(source, /void settleGoogleRedirectSignIn\(auth\)\.finally\(\(\) => \{/)
+  assert.match(source, /redirectSettled = true/)
+  assert.match(source, /publish\(auth\.currentUser\)/)
+  assert.match(source, /onAuthStateChanged\(auth, \(nextUser\) =>/)
+  assert.match(source, /if \(!redirectSettled\) return/)
   const reload = extractFunction("forceResumeReloadWithCooldown")
   assert.match(reload, /shouldSkipResumeReloadForAuthRedirect\(window\.sessionStorage\)/)
   assert.match(reload, /window\.location\.reload\(\)/)
@@ -188,8 +192,17 @@ test("desktop login keeps popup first and falls back to redirect only on popup-b
   assert.ok(fallbackRedirectAt > fallbackGateAt, "redirect fallback is gated by popup-blocked")
   assert.match(login, /isGooglePopupBlockedError\(err\)/)
   assert.match(login, /markFirebaseRedirectSettling\(\)/)
+  assert.match(login, /createGoogleAuthProvider\(\)/)
+  assert.match(login, /loginInFlightRef/)
   assert.doesNotMatch(login, /auth\/cancelled-popup-request/)
   assert.doesNotMatch(login, /auth\/popup-closed-by-user/)
+})
+
+test("Google provider forces account chooser via select_account", () => {
+  const helper = extractFunction("createGoogleAuthProvider")
+  assert.match(helper, /setCustomParameters/)
+  assert.match(helper, /prompt:\s*"select_account"/)
+  assert.match(source, /const logout = async \(\) => \{[\s\S]*await signOut\(auth\)/)
 })
 
 test("non-blocked popup errors do not use the redirect fallback gate alone", () => {

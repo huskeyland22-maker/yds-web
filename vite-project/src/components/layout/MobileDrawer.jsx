@@ -1,9 +1,8 @@
-import { Link, useLocation } from "react-router-dom"
+import { Link } from "react-router-dom"
 import { isDevMode } from "../../utils/devMode.js"
 import PanicHistoryVerifyPanel from "../settings/PanicHistoryVerifyPanel.jsx"
 import PwaDeveloperPanel from "../settings/PwaDeveloperPanel.jsx"
-import { countUnreadPickAlerts } from "../../content/ydsStockPickAlertStorage.js"
-import MarketShellNav from "./MarketShellNav.jsx"
+import MarketShellNav, { MarketShellDockActions } from "./MarketShellNav.jsx"
 import SidebarAccountPanel from "./SidebarAccountPanel.jsx"
 
 /**
@@ -28,10 +27,6 @@ export default function MobileDrawer({
   onLogin,
   onLogout,
 }) {
-  const location = useLocation()
-  const pickAlertUnread = countUnreadPickAlerts()
-  const isMarket = location.pathname === "/market-analysis"
-
   if (!open) return null
 
   return (
@@ -43,29 +38,24 @@ export default function MobileDrawer({
         onClick={onClose}
       />
       <aside
-        className="yds-mobile-drawer fixed top-0 left-0 z-[8600] flex h-[100dvh] w-[min(18.5rem,90vw)] flex-col border-r border-white/[0.08] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] lg:hidden"
+        className="yds-mobile-drawer yds-sidebar--unified fixed top-0 left-0 z-[8600] flex h-[100dvh] w-[min(18.5rem,90vw)] flex-col border-r border-white/[0.08] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] lg:hidden"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-3 py-3">
-          <div>
-            <p className="m-0 text-sm font-semibold text-slate-100">
-              {isMarket ? "YDS 투자 시스템" : "Y'ds"}
-            </p>
-            <p className="m-0 mt-0.5 text-[10px] text-sky-300/85">
-              {isMarket ? "PRO" : "함께하는 인생 투자"}
-            </p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="yds-sidebar__mark yds-sidebar__mark--cube" aria-hidden>
+              Y
+            </span>
+            <div className="min-w-0">
+              <p className="m-0 text-sm font-semibold text-slate-100">YDS</p>
+              <p className="m-0 mt-0.5 text-[10px] text-slate-400">투자 인텔리전스 플랫폼</p>
+            </div>
           </div>
           <button type="button" onClick={onClose} className="touch-target text-slate-500">
             ✕
           </button>
         </div>
         <div className="yds-mobile-drawer__scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
-          <MarketShellNav
-            onNavigate={onClose}
-            pickAlertUnread={pickAlertUnread}
-            onOpenAccountSettings={onOpenAccountSettings}
-            onOpenInputPanel={onOpenInput}
-            inputLabel="AI 지표 입력"
-          />
+          <MarketShellNav onNavigate={onClose} />
 
           {isDevMode() ? (
             <>
@@ -89,6 +79,12 @@ export default function MobileDrawer({
           ) : null}
         </div>
         <div className="yds-mobile-drawer__dock shrink-0 border-t border-white/[0.06] px-2.5 py-2">
+          <MarketShellDockActions
+            onNavigate={onClose}
+            onOpenAccountSettings={onOpenAccountSettings}
+            onOpenInputPanel={onOpenInput}
+            inputLabel="AI 리포트 입력"
+          />
           <SidebarAccountPanel
             user={user}
             onLogin={onLogin}

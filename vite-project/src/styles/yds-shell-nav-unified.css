@@ -1,0 +1,173 @@
+/**
+ * YDS 공통 사이드바 — 6대메뉴 + PRO·설정 (원본 인사이트 사이드바 기준)
+ */
+
+.yds-sidebar--unified,
+.yds-mobile-drawer.yds-sidebar--unified {
+  --yds-nav-bg: #0b0b1a;
+  --yds-nav-active: rgba(124, 58, 237, 0.38);
+  --yds-nav-active-border: #a855f7;
+  --yds-nav-text: #e2e8f0;
+  --yds-nav-muted: #94a3b8;
+  --yds-nav-gold: #eab308;
+  background: var(--yds-nav-bg);
+}
+
+.yds-sidebar--unified .yds-sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.yds-sidebar__mark--cube {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.55rem;
+  background:
+    linear-gradient(145deg, rgba(168, 85, 247, 0.95), rgba(79, 70, 229, 0.85));
+  color: #f8fafc;
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  box-shadow:
+    0 0 0 1px rgba(196, 181, 253, 0.35),
+    0 8px 18px rgba(91, 33, 182, 0.35);
+}
+
+.yds-market-nav--unified {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.35rem 0.15rem 0.5rem;
+}
+
+.yds-market-nav--unified .yds-market-nav__primary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.yds-market-nav--unified .yds-market-nav__group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.app-shell-host.yds-theme-premium .yds-market-nav--unified .yds-market-nav__group--main-link > .yds-market-nav__link,
+.app-shell-host.yds-theme-premium .yds-mobile-drawer .yds-market-nav--unified .yds-market-nav__group--main-link > .yds-market-nav__link,
+.yds-market-nav--unified .yds-market-nav__link {
+  display: flex !important;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 0.7rem !important;
+  min-height: 2.55rem !important;
+  margin: 0 !important;
+  padding: 0.45rem 0.7rem !important;
+  border-radius: 0.7rem !important;
+  border: 1px solid transparent;
+  color: var(--yds-nav-text) !important;
+  font-size: 0.9rem !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.yds-market-nav--unified .yds-market-nav__link:hover {
+  background: rgba(148, 163, 184, 0.08);
+  color: #f8fafc !important;
+}
+
+.app-shell-host.yds-theme-premium .yds-market-nav--unified .yds-market-nav__link.is-active,
+.app-shell-host.yds-theme-premium .yds-mobile-drawer .yds-market-nav--unified .yds-market-nav__link.is-active,
+.yds-market-nav--unified .yds-market-nav__link.is-active {
+  background: var(--yds-nav-active) !important;
+  border-color: rgba(168, 85, 247, 0.45);
+  color: #f5f3ff !important;
+  box-shadow: inset 0 0 0 1px rgba(168, 85, 247, 0.25);
+  font-weight: 750 !important;
+}
+
+.yds-market-nav__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+  color: #c4b5fd;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.yds-market-nav__link.is-active .yds-market-nav__icon {
+  color: #e9d5ff;
+}
+
+.yds-market-nav__icon.is-gold {
+  color: var(--yds-nav-gold);
+}
+
+.yds-market-nav__label {
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.yds-market-nav__dock-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.45rem;
+}
+
+.yds-market-nav__dock-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  min-height: 2.35rem;
+  margin: 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.7rem;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(15, 15, 34, 0.55);
+  color: var(--yds-nav-text);
+  font-size: 0.86rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yds-market-nav__dock-btn:hover {
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.yds-market-nav__dock-btn.is-pro {
+  border-color: rgba(234, 179, 8, 0.35);
+  background: linear-gradient(90deg, rgba(234, 179, 8, 0.12), rgba(15, 15, 34, 0.4));
+}
+
+.yds-market-nav__dock-btn.is-pro .yds-market-nav__label {
+  color: #fde68a;
+}
+
+.yds-sidebar--unified .yds-sidebar__dock,
+.yds-mobile-drawer.yds-sidebar--unified .yds-mobile-drawer__dock {
+  gap: 0.55rem;
+  background: color-mix(in srgb, #0b0b1a 92%, #000 8%);
+  border-top-color: rgba(148, 163, 184, 0.12);
+}
+
+.yds-sidebar--unified .yds-sidebar-metric-input-btn,
+.yds-mobile-drawer.yds-sidebar--unified .yds-sidebar-metric-input-btn {
+  margin-top: 0.15rem;
+  width: 100%;
+  min-height: 2rem;
+  border-radius: 0.55rem;
+  border: 1px dashed rgba(168, 85, 247, 0.35);
+  background: transparent;
+  color: #c4b5fd;
+  font-size: 0.72rem;
+  font-weight: 650;
+}

@@ -77,6 +77,7 @@ import AdminDashboardPage from "./pages/AdminDashboardPage.jsx"
 import AdminStockPickDebugPage from "./pages/AdminStockPickDebugPage.jsx"
 import HomeV5PreviewPage from "./pages/HomeV5PreviewPage.jsx"
 import HomeV5StrategyValidationPage from "./pages/HomeV5StrategyValidationPage.jsx"
+import YdsHomePage from "./pages/YdsHomePage.jsx"
 import { isHomeV5PreviewRoute } from "./home-preview/homeV5PreviewRoute.js"
 import { isHomeV5ValidationRoute } from "./home-preview/homeV5ValidationRoute.js"
 import AppSidebar from "./components/layout/AppSidebar.jsx"
@@ -511,6 +512,14 @@ function googleLoginFailureAlertMessage(code) {
   return code ? `로그인에 실패했습니다 (${code})` : "로그인에 실패했습니다"
 }
 
+
+/** Google OAuth provider that always shows the account chooser (no silent prior-account reuse). */
+function createGoogleAuthProvider() {
+  const provider = new GoogleAuthProvider()
+  provider.setCustomParameters({ prompt: "select_account" })
+  return provider
+}
+
 async function settleGoogleRedirectSignIn(authInstance, getResult = getRedirectResult) {
   if (!authInstance) return null
   try {
@@ -552,6 +561,7 @@ function App() {
   const panelCloseTimerRef = useRef(null)
   const [inputText, setInputText] = useState("")
   const [user, setUser] = useState(null)
+  const loginInFlightRef = useRef(false)
   const membership = useMembership()
   /** PRO ledger or operator claim — unlocks detail/history (plan badge stays FREE for operator). */
   const membershipDetailAccess = membership.detailAccess === true
@@ -1206,8 +1216,10 @@ function App() {
       return
     }
     if (!auth) return
+    if (loginInFlightRef.current) return
+    loginInFlightRef.current = true
     try {
-      const provider = new GoogleAuthProvider()
+      const provider = createGoogleAuthProvider()
       if (shouldUseGoogleRedirectSignIn()) {
         markFirebaseRedirectSettling()
         await signInWithRedirect(auth, provider)
@@ -1221,7 +1233,7 @@ function App() {
       if (isGooglePopupBlockedError(err)) {
         try {
           markFirebaseRedirectSettling()
-          const provider = new GoogleAuthProvider()
+          const provider = createGoogleAuthProvider()
           await signInWithRedirect(auth, provider)
           return
         } catch (redirectErr) {
@@ -1232,6 +1244,8 @@ function App() {
         }
       }
       window.alert(googleLoginFailureAlertMessage(code))
+    } finally {
+      loginInFlightRef.current = false
     }
   }
 
@@ -1239,6 +1253,8 @@ function App() {
     if (!auth) return
     try {
       await signOut(auth)
+      // Ensure UI clears even if a late auth event races; listener remains source of truth.
+      setUser(null)
     } catch (err) {
       console.error("로그아웃 실패", err)
       window.alert("로그아웃에 실패했습니다")
@@ -1490,7 +1506,14 @@ function App() {
 
         <main className="app-main-host min-h-0 flex-1 px-2.5 py-2 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-4 lg:overflow-y-auto lg:overscroll-contain lg:px-6 lg:py-5 lg:pb-5">
           <Routes>
-            <Route path="/" element={<Navigate to="/daily-bottom-buy" replace />} />
+            <Route
+              path="/"
+              element={
+                <SectionErrorBoundary label="오늘 한눈">
+                  <YdsHomePage />
+                </SectionErrorBoundary>
+              }
+            />
             <Route path="/market-briefing" element={<Navigate to="/market-analysis" replace />} />
             <Route
               path="/credit-cycle"
