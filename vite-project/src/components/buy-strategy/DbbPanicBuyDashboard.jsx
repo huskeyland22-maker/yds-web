@@ -13,32 +13,12 @@ import {
 } from "../../utils/equityDailyBottomBuyApi.js"
 import { selectEquityBuyCandidates } from "../../utils/equityDailyBottomBuyCandidates.js"
 import { useMembership } from "../../context/MembershipContext.jsx"
-import { PUT_CALL_RATIO_MAX, PUT_CALL_RATIO_MIN } from "../../content/ydsHomeSummaryEngine.js"
-import { panicDataFromCycleRow } from "../../utils/cycleHistoryUtils.js"
-import { getPanicScoreV2 } from "../../utils/tradingScores.js"
-
-function fmtNum(v, digits = 2) {
-  if (v == null || !Number.isFinite(Number(v))) return null
-  return Number(v).toFixed(digits)
-}
 
 function signalMeta(count, ok) {
   if (!ok || count == null) return { id: "wait", label: "대기", pill: "wait" }
   if (count >= 4) return { id: "strong", label: "강한 저점", pill: "strong" }
   if (count >= 3) return { id: "zone", label: "매수 구간", pill: "zone" }
   return { id: "wait", label: "대기", pill: "wait" }
-}
-
-function putCallDisplay(value) {
-  if (value == null || !Number.isFinite(Number(value))) {
-    return { text: "데이터 없음", muted: true }
-  }
-  const n = Number(value)
-  const text = n.toFixed(2)
-  if (n < PUT_CALL_RATIO_MIN || n > PUT_CALL_RATIO_MAX) {
-    return { text: `${text} · 확인 필요`, muted: true }
-  }
-  return { text, muted: false }
 }
 
 function CountValue({ ready, value }) {
@@ -214,20 +194,6 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     [panic.score, panic.dca, etfBuyCount, equityBuyCount, etfState, equityState],
   )
 
-  const putUi = putCallDisplay(panic.putCall)
-  const panicHistoryRows = useMemo(() => {
-    const rows = Array.isArray(panic.history) ? panic.history : []
-    return [...rows].reverse().slice(0, 24).map((row) => {
-      const snap = panicDataFromCycleRow(row) || row
-      return {
-        date: String(row?.date ?? "").slice(0, 10),
-        vix: snap?.vix,
-        cnn: snap?.fearGreed,
-        putCall: snap?.putCall,
-        score: getPanicScoreV2(snap),
-      }
-    })
-  }, [panic.history])
   const panicChecks = [
     {
       id: "score",
@@ -236,12 +202,12 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     },
     {
       id: "vix",
-      label: `VIX ${panic.vix != null ? fmtNum(panic.vix, 2) : "—"}`,
+      label: "VIX 25 이상",
       pass: panic.vix != null && Number(panic.vix) >= 25,
     },
     {
       id: "cnn",
-      label: `CNN Fear & Greed ${panic.cnn != null ? fmtNum(panic.cnn, 0) : "—"}`,
+      label: "CNN Fear & Greed 25 이하",
       pass: panic.cnn != null && Number(panic.cnn) <= 25,
     },
   ]
@@ -262,37 +228,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
           <h2>시장 패닉 지수</h2>
           <div className="yds-bs__gauge-block">
             <YdsPositionGauge model={panic.gauge} title="패닉 지수" size="panel" />
-            <dl className="yds-bs__metric-list">
-              <li className={panic.vix != null ? "" : "is-muted"}>
-                <dt>VIX</dt>
-                <dd>{panic.vix != null ? fmtNum(panic.vix, 2) : panic.loading ? "불러오는 중" : "데이터 없음"}</dd>
-              </li>
-              <li className={panic.cnn != null ? "" : "is-muted"}>
-                <dt>CNN Fear & Greed</dt>
-                <dd>
-                  {panic.cnn != null ? fmtNum(panic.cnn, 0) : panic.loading ? "불러오는 중" : "데이터 없음"}
-                </dd>
-              </li>
-              <li className={putUi.muted ? "is-muted" : ""}>
-                <dt>Put/Call Ratio</dt>
-                <dd>{panic.loading && panic.putCall == null ? "불러오는 중" : putUi.text}</dd>
-              </li>
-            </dl>
           </div>
-          {panic.asOf ? (
-            <p className="yds-bs__muted" style={{ marginTop: "0.55rem" }}>
-              패닉 점수 기준일 {panic.scoreAsOf || panic.asOf}
-              {panic.collectedAt && panic.collectedAt !== (panic.scoreAsOf || panic.asOf)
-                ? ` · 수집 참고 ${panic.collectedAt}`
-                : ""}
-              {" · "}
-              {panic.scoreTrusted
-                ? "표시 지표 = 점수 입력값"
-                : "점수 미확정(표시 지표는 참고)"}
-              {" · "}
-              VIX·CNN·Put/Call만 사용 · HY/BBB/BofA 제외
-            </p>
-          ) : null}
         </article>
 
         <article className="yds-bs__card">
@@ -483,51 +419,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
         </article>
       </section>
 
-      <section className="yds-bs__row yds-bs__row--2" aria-label="추이와 전략 가이드">
-        <article className="yds-bs__card">
-          <h2>DBB 종합 신호 추이</h2>
-          <div className="yds-bs__chart-legend">
-            <span className="is-strong">강한 저점 신호</span>
-            <span className="is-zone">매수 구간 신호</span>
-          </div>
-          {panicHistoryRows.length ? (
-            <div className="yds-bs__table-wrap">
-              <table className="yds-bs__table">
-                <thead>
-                  <tr>
-                    <th>기준일</th>
-                    <th>VIX</th>
-                    <th>CNN</th>
-                    <th>Put/Call</th>
-                    <th>패닉 점수</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {panicHistoryRows.map((row) => (
-                    <tr key={row.date}>
-                      <td>{row.date}</td>
-                      <td>{fmtNum(row.vix, 2) ?? "—"}</td>
-                      <td>{fmtNum(row.cnn, 0) ?? "—"}</td>
-                      <td>{fmtNum(row.putCall, 2) ?? "—"}</td>
-                      <td>{row.score == null ? "판단 보류" : row.score}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="yds-bs__chart-empty" role="status">
-              저장된 PANIC 이력을 불러오는 중입니다.
-              <br />
-              오늘 기준 · ETF 강한 저점 {etfState === "ready" ? etfStrong.length : "…"} · 매수 구간{" "}
-              {etfState === "ready" ? etfZone.length : "…"}
-              <br />
-              개별 · 강한 저점 {equityState === "ready" ? equityStrong.length : "…"} · 매수 구간{" "}
-              {equityState === "ready" ? equityZone.length : "…"}
-            </div>
-          )}
-        </article>
-
+      <section className="yds-bs__row" aria-label="전략 가이드">
         <article className="yds-bs__card">
           <h2>시장 국면 및 투자 전략 가이드</h2>
           <ul className="yds-bs__chevrons">
