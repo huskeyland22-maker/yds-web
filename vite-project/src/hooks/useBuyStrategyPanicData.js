@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react"
-import { fetchPanicHubLatestOptional } from "../config/api.js"
+import { fetchPanicHubLatestOptional, fetchPanicIndexLatest } from "../config/api.js"
 import { useAppDataStore } from "../store/appDataStore.js"
 import { usePanicStore } from "../store/panicStore.js"
-import { panicDataFromCycleRow } from "../utils/cycleHistoryUtils.js"
+import { mergeCycleRows, panicDataFromCycleRow } from "../utils/cycleHistoryUtils.js"
 import { resolveCycleHistoryRows } from "../utils/panicHistoryRows.js"
+import { historyRowsToCycleRows } from "../utils/panicHistoryDesk.js"
+import { resolveBuyStrategyPanicSnapshot } from "./buyStrategyPanicSnapshot.js"
 import {
   hasCollectedMarketValue,
   latestCollectedHistoryRow,
   omitSeedCarry,
   panicAsOfDate,
   readFiniteMetric,
-  resolveLivePanicData,
 } from "../utils/panicDataFreshness.js"
 import { buildHomeFearSummary, homeDayKey } from "../content/ydsHomeSummaryEngine.js"
 import { buildPanicPositionGaugeModel } from "../content/ydsPositionGaugeModel.js"
@@ -18,8 +19,8 @@ import { getPanicScoreV2 } from "../utils/tradingScores.js"
 import { resolvePanicBottomDcaSignal } from "../utils/panicBottomDcaSignal.js"
 
 /**
- * DBB 패닉 매수 — 시장분석과 동일한 해석 경로 + /api/panic?mode=latest 직접 조회.
- * 새 산식·엔진 없음. 스토어가 비어 있어도 API 실데이터를 붙인다.
+ * DBB 패닉 매수 — 시장분석과 동일한 스토어 이력(panic_index_history)과 최신 허브 조회.
+ * 새 산식·엔진 없음.
  */
 export function useBuyStrategyPanicData() {
   const storeRows = useAppDataStore((s) => s.cycleMetricHistory)
@@ -29,6 +30,7 @@ export function useBuyStrategyPanicData() {
 
   const [apiPanic, setApiPanic] = useState(null)
   const [apiState, setApiState] = useState("loading")
+  const [publicHistoryRow, setPublicHistoryRow] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -60,7 +62,25 @@ export function useBuyStrategyPanicData() {
     }
   }, [])
 
-  const history = useMemo(() => resolveCycleHistoryRows(storeRows ?? []), [storeRows])
+  useEffect(() => {
+    let cancelled = false
+    fetchPanicIndexLatest()
+      .then((row) => {
+        if (!cancelled && row) setPublicHistoryRow(row)
+      })
+      .catch(() => {
+        if (!cancelled) setPublicHistoryRow(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const history = useMemo(() => {
+    const stored = resolveCycleHistoryRows(mergeCycleRows(storeRows ?? [], []))
+    if (stored.length || !publicHistoryRow) return stored
+    return resolveCycleHistoryRows(historyRowsToCycleRows([publicHistoryRow]))
+  }, [storeRows, publicHistoryRow])
   const latestCycleRow = useMemo(() => latestCollectedHistoryRow(history), [history])
 
   const historyPanic = useMemo(() => {
@@ -78,8 +98,8 @@ export function useBuyStrategyPanicData() {
   }, [latestCycleRow])
 
   const panicData = useMemo(
-    () => resolveLivePanicData(historyPanic, deskPanic ?? hubPanic ?? apiPanic, storePanic ?? apiPanic),
-    [historyPanic, deskPanic, hubPanic, storePanic, apiPanic],
+    () => resolveBuyStrategyPanicSnapshot({ historyPanic, deskPanic, hubPanic, storePanic }),
+    [historyPanic, deskPanic, hubPanic, storePanic],
   )
 
   /** Task 154 — hub triad for display even when score path rejects stale/untrusted snapshots. */
@@ -130,6 +150,7 @@ export function useBuyStrategyPanicData() {
     scoreTrusted,
     scoreAsOf,
     collectedAt,
+    history,
     scoreInputs:
       scoreTrusted
         ? { vix, cnn, putCall, asOf: scoreAsOf }

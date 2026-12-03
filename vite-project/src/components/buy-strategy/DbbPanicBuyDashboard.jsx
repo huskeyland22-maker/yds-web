@@ -14,6 +14,8 @@ import {
 import { selectEquityBuyCandidates } from "../../utils/equityDailyBottomBuyCandidates.js"
 import { useMembership } from "../../context/MembershipContext.jsx"
 import { PUT_CALL_RATIO_MAX, PUT_CALL_RATIO_MIN } from "../../content/ydsHomeSummaryEngine.js"
+import { panicDataFromCycleRow } from "../../utils/cycleHistoryUtils.js"
+import { getPanicScoreV2 } from "../../utils/tradingScores.js"
 
 function fmtNum(v, digits = 2) {
   if (v == null || !Number.isFinite(Number(v))) return null
@@ -213,6 +215,19 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
   )
 
   const putUi = putCallDisplay(panic.putCall)
+  const panicHistoryRows = useMemo(() => {
+    const rows = Array.isArray(panic.history) ? panic.history : []
+    return [...rows].reverse().slice(0, 24).map((row) => {
+      const snap = panicDataFromCycleRow(row) || row
+      return {
+        date: String(row?.date ?? "").slice(0, 10),
+        vix: snap?.vix,
+        cnn: snap?.fearGreed,
+        putCall: snap?.putCall,
+        score: getPanicScoreV2(snap),
+      }
+    })
+  }, [panic.history])
   const panicChecks = [
     {
       id: "score",
@@ -475,15 +490,42 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
             <span className="is-strong">강한 저점 신호</span>
             <span className="is-zone">매수 구간 신호</span>
           </div>
-          <div className="yds-bs__chart-empty" role="status">
-            일자별 신호 이력 시계열이 아직 연결되어 있지 않습니다.
-            <br />
-            오늘 기준 · ETF 강한 저점 {etfState === "ready" ? etfStrong.length : "…"} · 매수 구간{" "}
-            {etfState === "ready" ? etfZone.length : "…"}
-            <br />
-            개별 · 강한 저점 {equityState === "ready" ? equityStrong.length : "…"} · 매수 구간{" "}
-            {equityState === "ready" ? equityZone.length : "…"}
-          </div>
+          {panicHistoryRows.length ? (
+            <div className="yds-bs__table-wrap">
+              <table className="yds-bs__table">
+                <thead>
+                  <tr>
+                    <th>기준일</th>
+                    <th>VIX</th>
+                    <th>CNN</th>
+                    <th>Put/Call</th>
+                    <th>패닉 점수</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {panicHistoryRows.map((row) => (
+                    <tr key={row.date}>
+                      <td>{row.date}</td>
+                      <td>{fmtNum(row.vix, 2) ?? "—"}</td>
+                      <td>{fmtNum(row.cnn, 0) ?? "—"}</td>
+                      <td>{fmtNum(row.putCall, 2) ?? "—"}</td>
+                      <td>{row.score == null ? "판단 보류" : row.score}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="yds-bs__chart-empty" role="status">
+              저장된 PANIC 이력을 불러오는 중입니다.
+              <br />
+              오늘 기준 · ETF 강한 저점 {etfState === "ready" ? etfStrong.length : "…"} · 매수 구간{" "}
+              {etfState === "ready" ? etfZone.length : "…"}
+              <br />
+              개별 · 강한 저점 {equityState === "ready" ? equityStrong.length : "…"} · 매수 구간{" "}
+              {equityState === "ready" ? equityZone.length : "…"}
+            </div>
+          )}
         </article>
 
         <article className="yds-bs__card">
