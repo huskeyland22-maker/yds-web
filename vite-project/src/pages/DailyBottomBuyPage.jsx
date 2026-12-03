@@ -37,6 +37,7 @@ import {
   classifyEtfInvestDecision,
   formatEtfDbbStatusLabel,
   getEtfDbbComputeStatus,
+  isEtfDbbBuyReady,
   pickEtfDataAsOf,
 } from "../content/ydsEtfInvestDecision.js"
 import { scoredCountRank, sortByBuyConditionCount } from "../utils/buyConditionOrder.js"
@@ -110,7 +111,7 @@ function OpportunityFacts({ card }) {
  * 일상 저점매수 V1 — Panic과 분리된 보조 신호 화면
  * UI flow mirrors equity daily-bottom-buy; ETF snapshot + trade records stay ETF-specific.
  */
-export default function DailyBottomBuyPage() {
+export default function DailyBottomBuyPage({ embedded = false } = {}) {
   const { isPro, detailAccess, authReady, isLoading: membershipLoading, isLoggedOut, status } = useMembership()
   const analysisAllowed = detailAccess === true
   const visibility = useMemo(() => buildDailyBottomBuyVisibility(analysisAllowed), [analysisAllowed])
@@ -168,8 +169,15 @@ export default function DailyBottomBuyPage() {
     () => sortByBuyConditionCount(payload?.all || [], (card) => scoredCountRank(card?.ok, card?.count)),
     [payload],
   )
-  const strong = useMemo(() => etfList.filter((card) => card.ok && card.count >= 4), [etfList])
-  const primary = useMemo(() => etfList.filter((card) => card.ok && card.count === 3), [etfList])
+  // Presentation gate: count thresholds unchanged; stale/error cards withheld from buy-candidate list.
+  const strong = useMemo(
+    () => etfList.filter((card) => isEtfDbbBuyReady(card) && card.count >= 4),
+    [etfList],
+  )
+  const primary = useMemo(
+    () => etfList.filter((card) => isEtfDbbBuyReady(card) && card.count === 3),
+    [etfList],
+  )
   const opportunities = useMemo(() => [...strong, ...primary], [strong, primary])
 
   const visibleEtfs = useMemo(() => {
@@ -221,12 +229,14 @@ export default function DailyBottomBuyPage() {
         priceAsOf: null,
       }
     }
+    const compute = getEtfDbbComputeStatus(selected)
     return {
       product: "etf",
       symbol: selected.symbol || null,
       scoreNOf4: selected.ok ? selected.count ?? null : null,
       stageLabel: selected.ok ? selected.stage?.label || null : null,
-      buyOk: Boolean(selected.ok),
+      // Data handoff only — stale/error withhold live buy context; N/4 unchanged.
+      buyOk: compute.id === "ok",
       priceAsOf: pickEtfDataAsOf(selected) || selected.asOfDate || null,
     }
   }, [selected])
@@ -250,14 +260,16 @@ export default function DailyBottomBuyPage() {
 
   return (
     <div className="yds-dbb yds-dbb--dashboard min-w-0 w-full">
-      <header className="yds-dbb__hero">
-        <p className="yds-dbb__kicker">DAILY BOTTOM BUY · QUALITY</p>
-        <h1 className="yds-dbb__title">일상 조정 매수</h1>
-        <p className="yds-dbb__lead">
-          15개 ETF의 장기 품질평가와 현재 저점 매수 조건을 나란히 확인해 투자 판단을 돕습니다. 두
-          결과는 합산하지 않습니다.
-        </p>
-      </header>
+      {embedded ? null : (
+        <header className="yds-dbb__hero">
+          <p className="yds-dbb__kicker">DAILY BOTTOM BUY · QUALITY</p>
+          <h1 className="yds-dbb__title">일상 조정 매수</h1>
+          <p className="yds-dbb__lead">
+            15개 ETF의 장기 품질평가와 현재 저점 매수 조건을 나란히 확인해 투자 판단을 돕습니다. 두
+            결과는 합산하지 않습니다.
+          </p>
+        </header>
+      )}
 
       <DbbMembershipAccessNotice cta={audienceCta} />
 
@@ -326,7 +338,15 @@ export default function DailyBottomBuyPage() {
             <h2 className="yds-dbb-section__title">오늘의 조정매수 후보</h2>
             <p className="yds-dbb__meta mt-2">3개 이상 조건 · 현재 매수 기회</p>
             {!opportunities.length ? (
-              <p className="yds-dbb__status">지금 3개 이상 충족 ETF가 없습니다.</p>
+              <p className="yds-dbb__status">
+                {error
+                  ? "데이터 조회 실패 · 매수 신호 없음으로 해석하지 마세요."
+                  : etfList.length === 0
+                    ? "ETF 목록 없음 · 데이터 연결을 확인하세요."
+                    : etfList.some((c) => c.ok)
+                      ? "조건 미충족 · 지금은 N/4≥3 후보가 없습니다. (계산은 완료됨)"
+                      : "점수 산출 전 · 매수 기회 없음과 구분합니다."}
+              </p>
             ) : (
               <ul className="yds-dbb-cands">
                 {opportunities.map((card) => {
@@ -594,7 +614,7 @@ export default function DailyBottomBuyPage() {
                 ) : null}
               </div>
 
-              <CreditCycleBtdContextPanel buySide={creditBuySide} />
+              {embedded ? null : <CreditCycleBtdContextPanel buySide={creditBuySide} />}
 
               <section className="yds-dbb-card yds-dbb-dash__trade" aria-label="매수 기록">
                 <h2 className="yds-dbb-section__title">매수 기록</h2>
@@ -621,13 +641,17 @@ export default function DailyBottomBuyPage() {
                   후보·목록·품질 카드에서 ETF를 고르면 기존 Buy-the-Dip 엔진의 N/4 점수·단계·조건이
                   여기에 표시됩니다. 선택 전에는 매수 기록이 저장되지 않습니다.
                 </p>
-                <p className="yds-dbb__meta">
-                  오른쪽(또는 아래) Credit Cycle 패널의 CCI는 매수 점수와 합산하지 않습니다.
-                </p>
+                {embedded ? null : (
+                  <p className="yds-dbb__meta">
+                    오른쪽(또는 아래) Credit Cycle 패널의 CCI는 매수 점수와 합산하지 않습니다.
+                  </p>
+                )}
               </section>
-              <div className="mb-3">
-                <CreditCycleBtdContextPanel buySide={creditBuySide} />
-              </div>
+              {embedded ? null : (
+                <div className="mb-3">
+                  <CreditCycleBtdContextPanel buySide={creditBuySide} />
+                </div>
+              )}
             </>
           )}
 

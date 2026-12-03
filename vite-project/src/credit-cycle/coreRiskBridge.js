@@ -3,6 +3,8 @@
  * Does not import research/. Does not mutate legacy CCI DTO.
  */
 
+import { assessCoreAsOfIntegrity, pickCoreObservationAsOf } from "./coreAsOfIntegrity.js"
+
 const CORE_SNAPSHOT_URL = "/credit-cycle/core-r-core-snapshot.json"
 
 function buildUnavailableCoreRiskDto(reason) {
@@ -82,9 +84,12 @@ export function adaptCoreRiskSnapshot(json) {
   }
 
   const researchRef = json.research_reference_only || null
+  const observationAsOf = pickCoreObservationAsOf(cr)
   const live = {
     ...cr,
     namespace: "core_risk",
+    // Keep observation as_of; never replace with retrieval/generated.
+    as_of: observationAsOf,
     risk_grade: null,
     grade_status: cr.grade_status || "GRADE_NOT_CALIBRATED",
     window_status: cr.window_status || "WINDOW_NOT_CALIBRATED",
@@ -110,28 +115,42 @@ export function adaptCoreRiskSnapshot(json) {
     ) {
       live.R_core = null
     }
-    return {
-      core_risk: live.feed_status === "NO_VERIFIED_PRODUCT_FEED"
+    const unavailable =
+      live.feed_status === "NO_VERIFIED_PRODUCT_FEED"
         ? { ...buildUnavailableCoreRiskDto(live.reason || "UNVERIFIED"), ...live, R_core: null }
-        : { ...live, R_core: null },
+        : { ...live, R_core: null }
+    const integrity = assessCoreAsOfIntegrity(unavailable, {
+      generated_at: json.generated_at,
+    })
+    return {
+      core_risk: { ...unavailable, as_of_integrity: integrity },
       loadStatus:
         live.feed_status === "NO_VERIFIED_PRODUCT_FEED"
           ? "NO_VERIFIED_PRODUCT_FEED"
           : "INSUFFICIENT_DATA",
       error: null,
       research_reference_only: researchRef,
+      as_of_integrity: integrity,
     }
   }
 
+  const verifiedCore = {
+    ...live,
+    feed_status: "VERIFIED_PRODUCT_FEED",
+    R_core: Number(live.R_core),
+  }
+  const integrity = assessCoreAsOfIntegrity(verifiedCore, {
+    generated_at: json.generated_at,
+  })
   return {
     core_risk: {
-      ...live,
-      feed_status: "VERIFIED_PRODUCT_FEED",
-      R_core: Number(live.R_core),
+      ...verifiedCore,
+      as_of_integrity: integrity,
     },
     loadStatus: "VERIFIED_PRODUCT_FEED",
     error: null,
     research_reference_only: researchRef,
+    as_of_integrity: integrity,
   }
 }
 

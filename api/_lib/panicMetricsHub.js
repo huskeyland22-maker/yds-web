@@ -109,7 +109,11 @@ function isSchemaColumnError(err) {
   return /column|schema|does not exist|42703|PGRST204/i.test(msg)
 }
 
-/** Fixed numeric probe — isolates DB trigger/RPC vs app payload issues. */
+/**
+ * Task 208 — Diagnostic numeric probe (dry-run).
+ * Never writes `__probe_numeric__` into shared `panic_metrics` hub.
+ * Explicit `?probe=1` / `probeInsert=1` may call this for connectivity checks only.
+ */
 export async function probePanicMetricsNumericInsert() {
   const row = {
     metric_key: "__probe_numeric__",
@@ -120,19 +124,24 @@ export async function probePanicMetricsNumericInsert() {
     source: "probe",
     updated_at: new Date().toISOString(),
   }
-  console.log("PROBE_INSERT_START", row.metric_value, typeof row.metric_value)
-  logPanicInsertPayloadTable([row], "PROBE_INSERT_PAYLOAD")
-  await supabaseRest("panic_metrics?on_conflict=metric_key", {
-    method: "POST",
-    prefer: "resolution=merge-duplicates,return=minimal",
-    body: [row],
-  })
-  console.log("PROBE_INSERT_SUCCESS")
-  return { ok: true, metric_key: row.metric_key, metric_value: row.metric_value }
+  console.log("PROBE_DRY_RUN_START", row.metric_value, typeof row.metric_value)
+  logPanicInsertPayloadTable([row], "PROBE_DRY_RUN_PAYLOAD")
+  console.log("PROBE_DRY_RUN_OK shared_hub_write=false")
+  return {
+    ok: true,
+    dryRun: true,
+    wroteSharedHub: false,
+    metric_key: row.metric_key,
+    metric_value: row.metric_value,
+  }
 }
 
 export async function upsertPanicMetricsRows(rows, opts = {}) {
-  const safe = finalizePanicMetricRows(rows, {
+  const filtered = (Array.isArray(rows) ? rows : []).filter((r) => {
+    const key = String(r?.metric_key ?? "")
+    return key && !key.startsWith("__")
+  })
+  const safe = finalizePanicMetricRows(filtered, {
     log: Boolean(opts.log),
     source: opts.source ?? "upsert",
   })

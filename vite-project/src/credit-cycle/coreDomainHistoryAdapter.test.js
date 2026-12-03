@@ -36,6 +36,42 @@ describe("coreDomainHistoryAdapter", () => {
     expect(hist.quality.full_n).toBe(1)
   })
 
+  it("surfaces release_metadata without inventing publication dates", () => {
+    const hist = adaptCoreDomainHistory({
+      quality: {
+        pit_class: "NON_STRICT_PIT",
+        release_date_coverage: {
+          RELEASE_DATE_VERIFIED: 1,
+          RELEASE_DATE_PARTIAL: 32,
+          RELEASE_DATE_UNAVAILABLE: 73,
+          vintage_available: false,
+        },
+      },
+      series: [
+        {
+          as_of: "2026-06-30",
+          DS: 64,
+          DQ: 23,
+          DR: 93,
+          R_core: 60,
+          coverage: "FULL",
+          pit_class: "NON_STRICT_PIT",
+          release_metadata: {
+            evidence_status: "RELEASE_DATE_VERIFIED",
+            vintage_date: null,
+          },
+        },
+      ],
+      tip: { as_of: "2026-06-30", R_core: 60 },
+    })
+    expect(hist.tip_point.release_evidence_status).toBe("RELEASE_DATE_VERIFIED")
+    expect(hist.quality.release_date_coverage.RELEASE_DATE_PARTIAL).toBe(32)
+    expect(hist.quality.vintage_available).toBe(false)
+    expect(hist.quality.strict_pit).toBe("STRICT_PIT_BLOCKED")
+    expect(hist.release_reliability.principle).toMatch(/발표일/)
+    expect(hist.release_reliability.history.vintage_status).toBe("VINTAGE_UNAVAILABLE")
+  })
+
   it("maps feature observation dates without inventing release_date", () => {
     const meta = buildFeatureDateMeta(
       {
@@ -48,5 +84,6 @@ describe("coreDomainHistoryAdapter", () => {
     expect(meta.CREDIT_QUANTITY_H8_CI_YOY_52W.release_date).toBeNull()
     expect(meta.CREDIT_REALIZED_CI_DELINQUENCY_SA.observation_date).toBe("2026-06-30")
     expect(meta.CREDIT_REALIZED_CI_DELINQUENCY_SA.retrieval_date).toBe("2026-11-27")
+    expect(meta.CREDIT_REALIZED_CI_DELINQUENCY_SA.rights_status).toBe("RIGHTS_CONDITIONAL")
   })
 })

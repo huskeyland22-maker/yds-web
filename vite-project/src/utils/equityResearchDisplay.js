@@ -151,6 +151,54 @@ export function equitySummaryToggleLabel(total, expanded) {
   return `전체 ${total}개 종목 보기 ▼`
 }
 
+/**
+ * Task 178 — split summary catalog into operational scan vs research-only display.
+ * Does not change N/4 scoring or which symbols enter candidate selection.
+ *
+ * @param {Array<{ symbol?: string }>} scanRows — ACTIVE_UNIVERSE payload
+ * @param {Array<{ symbol?: string, holding?: boolean }>} summaryRows — research+holding catalog
+ */
+export function partitionEquityCatalog(scanRows = [], summaryRows = []) {
+  const scanSet = new Set((scanRows || []).map((row) => row?.symbol).filter(Boolean))
+  /** @type {Array<object>} */
+  const operational = []
+  /** @type {Array<object>} */
+  const researchOnly = []
+  /** @type {Array<object>} */
+  const holdingsOnly = []
+
+  for (const row of summaryRows || []) {
+    if (!row?.symbol) continue
+    if (scanSet.has(row.symbol)) {
+      operational.push({ ...row, universeKind: "LIVE_OPERATIONAL" })
+    } else if (row.holding) {
+      holdingsOnly.push({ ...row, universeKind: "HOLDING_DISPLAY" })
+    } else {
+      researchOnly.push({ ...row, universeKind: "RESEARCH_DISPLAY" })
+    }
+  }
+
+  // Keep scan order for operational rows when possible.
+  const byScan = new Map(operational.map((row) => [row.symbol, row]))
+  const orderedOps = (scanRows || [])
+    .map((row) => byScan.get(row.symbol) || { ...row, universeKind: "LIVE_OPERATIONAL" })
+    .filter(Boolean)
+
+  return {
+    operational: orderedOps.length ? orderedOps : operational,
+    researchOnly,
+    holdingsOnly,
+    operationalCount: orderedOps.length || operational.length,
+    researchCount: researchOnly.length,
+    holdingCount: holdingsOnly.length,
+  }
+}
+
+export function equityResearchToggleLabel(researchCount, expanded) {
+  if (expanded) return "연구 목록 접기 ▲"
+  return `연구·참고 목록 ${researchCount}종 보기 ▼`
+}
+
 /** Search and group filters only. Does not cap the list. */
 export function visibleResearchStocks(rows, { group = "all", query = "" } = {}) {
   const q = String(query || "").trim().toLowerCase()

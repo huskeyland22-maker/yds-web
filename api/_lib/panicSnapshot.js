@@ -45,6 +45,9 @@ export function normalizePanicPayload(body, opts = {}) {
     soxxDistance: toPanicNum(body?.soxxDistance ?? body?.soxx_distance),
     dxy: toPanicNum(body?.dxy),
   }
+  if (body?.fearGreedOrigin === "cnn" || body?.fearGreedOrigin === "alternative_me") {
+    snap.fearGreedOrigin = body.fearGreedOrigin
+  }
   return snap
 }
 

@@ -1,7 +1,6 @@
 import {
   fetchPanicMetricsRows,
   panicObjectFromRows,
-  probePanicMetricsNumericInsert,
   rowsFromPanicSnapshot,
   upsertPanicMetricsRows,
 } from "./panicMetricsHub.js"
@@ -10,7 +9,13 @@ import {
   upsertPanicIndexHistoryBatch,
   upsertPanicIndexHistoryFromPayload,
 } from "./panicIndexHistory.js"
-import { syncLatestPanicMetricsRpc } from "./latestPanicMetrics.js"
+import {
+  assessCollectedPanicTriad,
+  blocksLatestBecauseFearGreedFallback,
+  syncLatestPanicMetricsRpc,
+  syncStagingLatestPanicMetrics,
+} from "./latestPanicMetrics.js"
+import { classifySupabaseUrlRef } from "./panicStagingWriteGuard.js"
 import {
   fetchMarketCycleRowByDate,
   upsertMarketCycleHistoryFromSnapshot,
@@ -19,8 +24,24 @@ import { collectPanicMetricsLive } from "./panicCollectors.js"
 import { logPanicPipelineStage } from "./panicNumeric.js"
 import { upsertPanicHistoryV2ForSnapshot } from "./panicHistoryV2Db.js"
 import { normalizePanicPayload, panicObjectFromSnapshot } from "./panicSnapshot.js"
+import { computePanicServeMeta } from "./panicServeMeta.js"
 
-const STALE_AFTER_MS = Number(process.env.PANIC_STALE_AFTER_MS) || 6 * 60 * 60 * 1000
+export { computePanicServeMeta } from "./panicServeMeta.js"
+
+export function stopPersistForManualHistory(history, snap) {
+  return {
+    ok: false,
+    data: panicObjectFromSnapshot(snap),
+    history,
+    latestSync: { ok: false, code: "MANUAL_HISTORY_PROTECTED" },
+    metricsSkipped: true,
+    meta: null,
+    rowCount: 0,
+    tradeDate: snap?.tradeDate ?? null,
+    panicHistoryV2: { ok: false, skipped: true, code: "MANUAL_HISTORY_PROTECTED" },
+    cycleHistory: { ok: false, skipped: true, code: "MANUAL_HISTORY_PROTECTED" },
+  }
+}
 
 function preserveFromExistingRows(rows) {
   const data = panicObjectFromRows(rows)
@@ -29,24 +50,6 @@ function preserveFromExistingRows(rows) {
     if (data[k] != null) out[k] = data[k]
   }
   return out
-}
-
-export function computePanicServeMeta(rows, data) {
-  const times = (Array.isArray(rows) ? rows : [])
-    .map((r) => Date.parse(String(r.updated_at || "")))
-    .filter((n) => Number.isFinite(n))
-  const maxTs = times.length ? Math.max(...times) : null
-  const updatedAt = data?.updatedAt || (maxTs ? new Date(maxTs).toISOString() : null)
-  const ageMs = updatedAt ? Math.max(0, Date.now() - Date.parse(updatedAt)) : null
-  const sources = [...new Set((rows || []).map((r) => r.source).filter(Boolean))]
-  return {
-    updatedAt,
-    ageMs,
-    isStale: ageMs != null ? ageMs > STALE_AFTER_MS : true,
-    rowCount: Array.isArray(rows) ? rows.length : 0,
-    sources,
-    staleAfterMs: STALE_AFTER_MS,
-  }
 }
 
 /**
@@ -58,15 +61,8 @@ export async function persistPanicPayload(body, opts = {}) {
   const tradeDate = body?.tradeDate || body?.historyDate
   const requireHistory = opts.requireHistory ?? source === "manual"
   logPanicPipelineStage("1-incoming", body)
-  if (source === "manual") {
-    try {
-      const probe = await probePanicMetricsNumericInsert()
-      console.log("PROBE_INSERT_OK", probe)
-    } catch (probeErr) {
-      const msg = probeErr instanceof Error ? probeErr.message : String(probeErr)
-      console.error("PROBE_INSERT_FAILED", msg)
-    }
-  }
+  // Task 208: never write diagnostic __probe_numeric__ into shared panic_metrics during manual save.
+  // Probe diagnostics live on the explicit ?probe=1 path only (dry-run; no shared hub write).
   const snap = normalizePanicPayload(
     { ...body, updatedAt: body.updatedAt || (tradeDate ? `${String(tradeDate).slice(0, 10)}T12:00:00.000Z` : new Date().toISOString()) },
     { tradeDate, source },
@@ -74,9 +70,15 @@ export async function persistPanicPayload(body, opts = {}) {
   logPanicPipelineStage("2-snapshot", snap)
 
   let history = await upsertPanicIndexHistoryFromPayload(snap, { source, tradeDate: snap.tradeDate })
+  if (history?.code === "MANUAL_HISTORY_PROTECTED") {
+    return stopPersistForManualHistory(history, snap)
+  }
   if (Array.isArray(body.historyRows) && body.historyRows.length > 0) {
     const batch = await upsertPanicIndexHistoryBatch(body.historyRows, { source })
     history = { ...history, batch }
+    if (batch?.code === "MANUAL_HISTORY_PROTECTED") {
+      return stopPersistForManualHistory(batch, snap)
+    }
   }
   if (requireHistory && !history.ok) {
     const detail = history.skipped ? history.reason : history.error
@@ -119,14 +121,15 @@ export async function persistPanicPayload(body, opts = {}) {
   try {
     const previous = await fetchPanicHistoryRowBefore(snap.tradeDate)
     cycleHistory = await upsertMarketCycleHistoryFromSnapshot(snap, previous, { source })
-    await syncLatestPanicMetricsRpc(snap.tradeDate)
   } catch (err) {
     cycleHistory = {
       ok: false,
       error: err instanceof Error ? err.message : String(err),
     }
-    console.warn("[panic] post-history sync failed", cycleHistory.error)
+    console.warn("[panic] market cycle history failed", cycleHistory.error)
   }
+
+  const latestSync = await syncLatestAfterHistory({ source, snap, history })
 
   const rows = rowsFromPanicSnapshot(snap)
   console.log("[panic pipeline] 3-metric-rows", rows.length)
@@ -183,6 +186,7 @@ export async function persistPanicPayload(body, opts = {}) {
     history,
     panicHistoryV2,
     cycleHistory,
+    latestSync,
     meta,
     rowCount: fresh?.length ?? 0,
     tradeDate: snap.tradeDate,
@@ -194,14 +198,83 @@ export async function persistPanicPayload(body, opts = {}) {
   }
 }
 
+/** Staging URL uses the trade_date sync. Any other target keeps the existing RPC call. */
+export function isStagingPanicSyncTarget(env = process.env) {
+  return classifySupabaseUrlRef(env.SUPABASE_URL || env.VITE_SUPABASE_URL) === "staging"
+}
+
+/**
+ * Collect success, history success, and latest sync success stay separate.
+ * Production does not use this plan.
+ */
+export function planPanicCollectResult({ staging, history, latestSync, collectGate }) {
+  if (staging && collectGate && collectGate.ok === false) {
+    return { ok: false, stage: "collect", code: "INCOMPLETE_CORE_METRICS" }
+  }
+  if (!staging) return { ok: true, stage: "production" }
+  if (history?.ok !== true) return { ok: false, stage: "history", code: history?.code || history?.reason || "HISTORY_NOT_SAVED" }
+  if (latestSync?.ok !== true) {
+    return { ok: false, stage: "latest_sync", code: latestSync?.code || "LATEST_SYNC_FAILED" }
+  }
+  return { ok: true, stage: "complete", code: "UPSERTED" }
+}
+
+export function panicCollectResponseStatus(result) {
+  return result?.ok === false ? 502 : 200
+}
+
+export async function syncLatestAfterHistory({ source, snap, history }) {
+  if (blocksLatestBecauseFearGreedFallback(snap)) {
+    return { ok: false, code: "CNN_SOURCE_NOT_CONFIRMED" }
+  }
+  if (!isStagingPanicSyncTarget()) {
+    try {
+      await syncLatestPanicMetricsRpc(snap.tradeDate)
+      return { ok: true, code: "PRODUCTION_RPC" }
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err)
+      console.warn("[panic] post-history sync failed", error)
+      return { ok: false, code: "PRODUCTION_RPC_FAILED", error }
+    }
+  }
+  if (source !== "cron") return { ok: false, code: "SOURCE_NOT_AUTOMATIC" }
+  if (history?.ok !== true) return { ok: false, code: "HISTORY_NOT_SAVED" }
+  return syncStagingLatestPanicMetrics(snap, source)
+}
+
 /** Cron / 수집기: 외부 소스 fetch → DB upsert */
 export async function runPanicCollectJob() {
   const existing = await fetchPanicMetricsRows()
   const preserve = preserveFromExistingRows(existing)
-  const { payload, errors, fetchedCount, partial } = await collectPanicMetricsLive({ preserve })
+  const collected = await collectPanicMetricsLive({ preserve })
+  const { payload, errors, fetchedCount, partial } = collected
+  const staging = isStagingPanicSyncTarget()
+  const collectGate = assessCollectedPanicTriad(payload)
+  if (staging && !collectGate.ok) {
+    const plan = planPanicCollectResult({ staging, collectGate })
+    return {
+      ok: plan.ok,
+      stage: plan.stage,
+      code: plan.code,
+      missing: collectGate.missing,
+      collectedAt: new Date().toISOString(),
+      fetchedCount,
+      partial: true,
+      collectorErrors: errors,
+      latestSync: { ok: false, code: "INCOMPLETE_CORE_METRICS", missing: collectGate.missing },
+    }
+  }
   const result = await persistPanicPayload(payload, { source: "cron" })
+  const plan = planPanicCollectResult({
+    staging,
+    history: result.history,
+    latestSync: result.latestSync,
+    collectGate,
+  })
   return {
-    ok: true,
+    ok: plan.ok,
+    stage: plan.stage,
+    code: plan.code,
     collectedAt: new Date().toISOString(),
     fetchedCount,
     partial,

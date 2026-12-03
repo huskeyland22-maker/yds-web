@@ -27,6 +27,13 @@ function collectScores(node, out) {
 }
 
 /** @returns {Promise<{ value: number | null, delta: number | null, error?: string }>} */
+/** CNN score wins. A substitute index is marked so it cannot fill the latest snapshot. */
+export function resolveFearGreedCollect(cnn, alt) {
+  if (cnn?.value != null) return { ...cnn, origin: "cnn" }
+  if (alt?.value != null) return { ...alt, origin: "alternative_me" }
+  return cnn?.error ? cnn : alt || { value: null }
+}
+
 export async function fetchCnnFearGreed() {
   try {
     const res = await fetch(CNN_FG_URL, { cache: "no-store" })
@@ -116,8 +123,8 @@ export async function collectPanicMetricsLive(opts = {}) {
     ["move", () => fetchYahooQuoteSeries("^MOVE")],
     ["fearGreed", async () => {
       const cnn = await fetchCnnFearGreed()
-      if (cnn.value != null) return cnn
-      return fetchAlternativeMeFearGreed()
+      if (cnn.value != null) return resolveFearGreedCollect(cnn, null)
+      return resolveFearGreedCollect(cnn, await fetchAlternativeMeFearGreed())
     }],
     ["highYield", () => fetchFredHighYieldOas()],
   ]
@@ -133,11 +140,12 @@ export async function collectPanicMetricsLive(opts = {}) {
     updatedAt: new Date().toISOString(),
   }
 
-  for (const { key, value, delta, error } of settled) {
+  for (const { key, value, delta, error, origin } of settled) {
     if (error) errors[key] = error
     if (value != null) {
       payload[key] = value
       if (delta != null) changes[key] = delta
+      if (key === "fearGreed" && origin) payload.fearGreedOrigin = origin
     } else if (preserve[key] != null) {
       payload[key] = preserve[key]
     }

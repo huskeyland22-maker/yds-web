@@ -2,6 +2,8 @@
  * 패닉·역발상 매매용 점수 체계 (0~100).
  * 높을수록 시장 스트레스·공포가 크다고 보고, getAction에서 매매 단계로 매핑합니다.
  */
+import { isValidPutCallRatio } from "../content/ydsHomeSummaryEngine.js"
+import { isUntrustedPanicSnapshot } from "./panicDataFreshness.js"
 
 function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n))
@@ -55,8 +57,10 @@ export function scoreCnnV2(fg) {
 /**
  * Panic Index V2 — Cboe Total Put/Call Ratio 점수
  * 0.92→0 · 1.14→50 · 1.39→100 (분포 기반 piecewise-linear)
+ * 표시 게이트(0.35~2.5) 밖은 점수 입력에서 제외 (÷10 보정 없음).
  */
 export function scoreTotalPutCallV2(pc) {
+  if (!isValidPutCallRatio(pc)) return null
   const x = toNum(pc)
   if (!Number.isFinite(x)) return null
   const lo = 0.92
@@ -71,11 +75,14 @@ export function scoreTotalPutCallV2(pc) {
 /**
  * 최종 Panic Index (V2) = 0.45·VIX + 0.35·CNN + 0.20·Cboe Total P/C
  * 세 지표 중 하나라도 없으면 null (임의 50점 금지)
+ * probe/STALE/emergency 스냅샷은 확정 점수로 쓰지 않는다.
+ * 검증된 운영자 manual 출처는 허용 (Task 173 — 산식 불변).
  * @param {{ vix?: unknown; fearGreed?: unknown; putCall?: unknown } | null | undefined} data
  * @returns {number | null}
  */
 export function getPanicScoreV2(data) {
   if (!data || typeof data !== "object") return null
+  if (isUntrustedPanicSnapshot(data)) return null
   const sV = scoreVixV2(data.vix)
   const sC = scoreCnnV2(data.fearGreed)
   const sP = scoreTotalPutCallV2(data.putCall)

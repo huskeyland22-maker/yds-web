@@ -15,7 +15,7 @@ import {
  * @returns {{
  *   status: import("../content/ydsMembership.js").MembershipStatus
  *   authReady: boolean
- *   plan: "free" | "pro" | null
+ *   plan: "free" | "pro" | "internal" | null
  *   ledgerStatus: string | null
  *   source: string | null
  *   reason: string | null
@@ -32,7 +32,7 @@ export function useMembershipQuery() {
       MEMBERSHIP_STATUS.LOADING
     ),
   )
-  const [plan, setPlan] = useState(/** @type {"free" | "pro" | null} */ (null))
+  const [plan, setPlan] = useState(/** @type {"free" | "pro" | "internal" | null} */ (null))
   const [ledgerStatus, setLedgerStatus] = useState(/** @type {string | null} */ (null))
   const [source, setSource] = useState(/** @type {string | null} */ (null))
   const [reason, setReason] = useState(/** @type {string | null} */ (null))
@@ -104,7 +104,13 @@ export function useMembershipQuery() {
         if (cancelled) return
         const next = membershipStatusFromApiBody(body)
         setStatus(next)
-        setPlan(next === MEMBERSHIP_STATUS.PRO ? "pro" : "free")
+        setPlan(
+          next === MEMBERSHIP_STATUS.PRO
+            ? "pro"
+            : next === MEMBERSHIP_STATUS.INTERNAL
+              ? "internal"
+              : "free",
+        )
         setLedgerStatus(typeof body?.status === "string" ? body.status : null)
         setSource(typeof body?.source === "string" ? body.source : null)
         setReason(typeof body?.reason === "string" ? body.reason : null)

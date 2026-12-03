@@ -34,7 +34,7 @@ describe("liquidityEnvironmentAdapter", () => {
     expect(env.r_core_includes_liquidity).toBe(false)
     expect(env.on_rrp.note).toBe("rrp_decline_alone_does_not_raise_risk")
     expect(env.interpretation_guide?.sofr?.cannot_alone).toMatch(/SOFR/)
-    expect(env.interpretation_guide?.on_rrp?.cannot_alone).toMatch(/rrp_decline/)
+    expect(env.interpretation_guide?.on_rrp?.cannot_alone).toMatch(/잔액 감소|rrp_decline/)
     expect(env.sofr.observation_date).toBeTruthy()
     expect(env.sofr.retrieval_date).toBeTruthy()
   })

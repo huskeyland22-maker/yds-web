@@ -4,7 +4,7 @@
 // 정상 갱신: Workbox(NetworkFirst HTML, SWR JS/CSS, NetworkOnly API/panic) + 토스트
 // (`yds:pwa-update-available`) → 사용자가 "지금 업데이트" 시 reload / updateSW(true).
 //
-// Chunk 404·dynamic import·preload 실패 → recoverFromChunk404 (SW·캐시 제거 후 /?recovered=1).
+// Chunk 404·dynamic import·preload 실패 → recoverFromChunk404 (SW·캐시 제거 후 현재 path?recovered=1).
 // yds_chunk_recovery=true 이면 재복구 금지. chunk 404 시 updateAvailable·업데이트 토스트 미발생.
 // evictStaleBuildAndReload: stale-panic·html-stale-shell·사용자 "지금 업데이트" 등.
 // html-build-mismatch 는 더 이상 자동 hard reload 하지 않음.
@@ -514,8 +514,33 @@ export function clearChunkRecoveryFlag() {
 let chunkRecoveryInFlight = false
 
 /**
+ * Chunk 복구 hard-nav URL — pathname·search·hash 유지, recovered=1 만 보장.
+ * @param {string} [href] absolute 또는 path+query+hash (기본: window.location.href)
+ * @returns {string}
+ */
+export function buildChunkRecoveryHref(href) {
+  const raw =
+    typeof href === "string" && href.trim()
+      ? href.trim()
+      : typeof window !== "undefined"
+        ? window.location.href
+        : "/"
+  let next
+  try {
+    next = new URL(raw, typeof window !== "undefined" ? window.location.origin : "http://localhost")
+  } catch {
+    next = new URL("/", "http://localhost")
+  }
+  if (!next.searchParams.has("recovered")) {
+    next.searchParams.set("recovered", "1")
+  }
+  return `${next.pathname}${next.search}${next.hash}`
+}
+
+/**
  * Chunk asset 404 — SW·캐시 제거 후 hard replace (업데이트 모달·updateAvailable 없음).
  * yds_chunk_recovery=true 이미 있으면 재실행하지 않음.
+ * 현재 pathname/search/hash를 유지한 채 recovered=1 로 이동 (홈 `/` 강제 금지).
  * @param {string} [reason]
  */
 export async function recoverFromChunk404(reason = "chunk-asset-404") {
@@ -551,8 +576,9 @@ export async function recoverFromChunk404(reason = "chunk-asset-404") {
 
   safeWrite("localStorage", CHUNK_RECOVERY_FLAG_KEY, "true")
 
-  console.log("[Chunk Recovery] Hard reload", { reason })
-  window.location.replace("/?recovered=1")
+  const target = buildChunkRecoveryHref(window.location.href)
+  console.log("[Chunk Recovery] Hard reload", { reason, target })
+  window.location.replace(target)
 }
 
 /**
@@ -976,4 +1002,5 @@ export const __testing__ = {
   BUILD_SCOPED_LS_PREFIXES,
   PROTECTED_LS_KEYS,
   STALE_EVICT_EXTRA_LS_KEYS,
+  buildChunkRecoveryHref,
 }

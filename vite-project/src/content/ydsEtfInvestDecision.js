@@ -3,11 +3,17 @@
  * Does NOT combine scores, alter DBB thresholds, or invent quality grades.
  */
 
+import {
+  DBB_PRICE_STALE_LAG_DAYS,
+  getDbbPriceLagDays,
+  isDbbPriceStale,
+} from "../../../api/_lib/dbbPriceQuality.js"
+
 /** Matches etfQualityEngine grade bands: A≥80, B≥65. */
 export const ETF_QUALITY_STRONG_GRADES = Object.freeze(["A", "B"])
 
 /** Calendar-day lag beyond which price is treated as delayed (not a live buy signal). */
-export const ETF_PRICE_STALE_LAG_DAYS = 5
+export const ETF_PRICE_STALE_LAG_DAYS = DBB_PRICE_STALE_LAG_DAYS
 
 export const ETF_INVEST_DECISION = Object.freeze({
   quality_buy: Object.freeze({
@@ -100,14 +106,7 @@ export function pickEtfDataAsOf(card) {
  * @returns {number | null}
  */
 export function getEtfPriceLagDays(asOf, today = new Date()) {
-  if (typeof asOf !== "string" || !asOf.trim()) return null
-  const a = Date.parse(`${asOf.trim()}T00:00:00Z`)
-  const t =
-    today instanceof Date
-      ? Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
-      : Date.parse(`${String(today).slice(0, 10)}T00:00:00Z`)
-  if (!Number.isFinite(a) || !Number.isFinite(t)) return null
-  return Math.round((t - a) / 86400000)
+  return getDbbPriceLagDays(asOf, today)
 }
 
 /**
@@ -115,9 +114,7 @@ export function getEtfPriceLagDays(asOf, today = new Date()) {
  * @param {{ today?: string | Date, maxLagDays?: number }} [opts]
  */
 export function isEtfPriceStale(card, opts = {}) {
-  const maxLag = opts.maxLagDays ?? ETF_PRICE_STALE_LAG_DAYS
-  const lag = getEtfPriceLagDays(pickEtfDataAsOf(card), opts.today)
-  return lag != null && lag > maxLag
+  return isDbbPriceStale(pickEtfDataAsOf(card), opts)
 }
 
 /**

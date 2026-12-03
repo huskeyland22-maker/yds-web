@@ -26,6 +26,14 @@ function vixV3EngineOn() {
   return v === "1" || v === "true"
 }
 
+function supabaseProjectKind(url) {
+  const raw = String(url ?? "").toLowerCase()
+  if (!raw) return "missing"
+  if (raw.includes("qzunuksxwwzusyivaznx")) return "staging"
+  if (raw.includes("oausvweyocgynjpeguka")) return "production"
+  return "other"
+}
+
 const client = {
   VITE_SUPABASE_URL: flag("VITE_SUPABASE_URL"),
   VITE_SUPABASE_ANON_KEY: flag("VITE_SUPABASE_ANON_KEY"),
@@ -47,6 +55,7 @@ const manifest = {
   nodeEnv: process.env.NODE_ENV ?? "unknown",
   vercel: process.env.VERCEL === "1",
   vercelEnv: process.env.VERCEL_ENV ?? null,
+  supabaseProject: supabaseProjectKind(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL),
   client,
   server,
   clientReady,

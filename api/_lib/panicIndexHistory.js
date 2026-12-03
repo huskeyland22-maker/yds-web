@@ -71,6 +71,65 @@ function isRpcMissing(err) {
   return /function|rpc|does not exist|42883|PGRST202/i.test(msg)
 }
 
+export const MANUAL_HISTORY_PROTECTED = "MANUAL_HISTORY_PROTECTED"
+
+/** Cron does not use merge-duplicates. Manual keeps the existing same-date update. */
+export function historyWriteStrategy(source) {
+  return source === "cron" ? "cron_patch_or_insert" : "merge_duplicates"
+}
+
+function isUniqueDateConflict(err) {
+  const msg = err instanceof Error ? err.message : String(err || "")
+  return /23505|duplicate key|409/.test(msg)
+}
+
+/**
+ * Cron write that never updates a non-cron row.
+ * PATCH matches source=cron only. INSERT has no on_conflict.
+ * A primary-key conflict is re-read; anything other than cron is left untouched.
+ * @param {Record<string, unknown>} payload
+ * @param {typeof supabaseRest} rest
+ */
+export async function writeCronPanicIndexHistory(payload, rest) {
+  const date = String(payload?.date || "").slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, code: "invalid_date" }
+  }
+  const patchPath = `panic_index_history?date=eq.${date}&source=eq.cron`
+  const patched = await rest(patchPath, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: payload,
+  })
+  if (Array.isArray(patched) && patched.length > 0) {
+    return { ok: true, action: "patched", row: patched[0] }
+  }
+
+  try {
+    const inserted = await rest("panic_index_history", {
+      method: "POST",
+      prefer: "return=representation",
+      body: [payload],
+    })
+    const row = Array.isArray(inserted) ? inserted[0] : inserted
+    return { ok: true, action: "inserted", row }
+  } catch (err) {
+    if (!isUniqueDateConflict(err)) throw err
+  }
+
+  const existing = await rest(`panic_index_history?select=*&date=eq.${date}&limit=1`, { method: "GET" })
+  const row = Array.isArray(existing) ? existing[0] : null
+  if (row?.source === "cron") {
+    const again = await rest(patchPath, {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: payload,
+    })
+    return { ok: true, action: "patched", row: Array.isArray(again) ? again[0] : row }
+  }
+  return { ok: false, code: MANUAL_HISTORY_PROTECTED, action: "protected", row }
+}
+
 /**
  * 동일 date 기존 BofA/HY를 null로 덮지 않음 (weekly/지속형)
  * @param {Record<string, unknown>} row
@@ -127,9 +186,17 @@ export async function upsertPanicIndexHistoryFromPayload(body, opts = {}) {
   }
 
   const previous = await fetchPanicHistoryRowBefore(row.date)
-  await postPanicIndexHistoryRow(row, snap, previous)
+  const written = await postPanicIndexHistoryRow(row, snap, previous)
+  if (written?.ok === false) {
+    return {
+      ok: false,
+      skipped: true,
+      code: written.code || MANUAL_HISTORY_PROTECTED,
+      date: row.date,
+    }
+  }
   console.log("[YDS][upsertHistory] ok", { tradeDate: row.date })
-  return { ok: true, date: row.date }
+  return { ok: true, date: row.date, action: written?.action }
 }
 
 /** @param {Record<string, unknown>} row */
@@ -141,6 +208,10 @@ async function postPanicIndexHistoryRow(row, snap, previousHistoryRow) {
   assertPanicHistoryRowNumeric(normalized)
 
   const payload = panicIndexHistoryDbPayloadFromNormalized(normalized)
+
+  if (payload.source === "cron") {
+    return writeCronPanicIndexHistory(payload, supabaseRest)
+  }
 
   try {
     await supabaseRest("rpc/upsert_panic_index_history_fill", {
@@ -183,7 +254,7 @@ async function postPanicIndexHistoryRow(row, snap, previousHistoryRow) {
         prefer: "resolution=merge-duplicates,return=representation",
         body: [body],
       })
-      return
+      return { ok: true, action: "merged" }
     } catch (e) {
       lastErr = e
       if (!isSchemaColumnError(e)) throw e
@@ -231,7 +302,10 @@ export async function upsertPanicIndexHistoryBatch(entries, opts = {}) {
     if (!previous || String(previous.date) >= String(row.date)) {
       previous = await fetchPanicHistoryRowBefore(row.date)
     }
-    await postPanicIndexHistoryRow(row, snap, previous)
+    const written = await postPanicIndexHistoryRow(row, snap, previous)
+    if (written?.ok === false) {
+      return { ok: false, skipped: true, code: written.code || MANUAL_HISTORY_PROTECTED, date: row.date }
+    }
     previous = { ...row, ...snap }
   }
   return { ok: true, count: rows.length, dates: rows.map((r) => r.row.date) }

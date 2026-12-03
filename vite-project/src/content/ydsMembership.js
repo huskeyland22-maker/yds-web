@@ -1,21 +1,22 @@
 /**
  * Membership UI status derived from GET /api/me-membership.
- * Server ledger is the source of truth — clients never invent plan/uid.
+ * Server ledger + verified claims are the source of truth — clients never invent plan/uid.
  */
 
-/** @typedef {"logged_out" | "loading" | "free" | "pro" | "error"} MembershipStatus */
+/** @typedef {"logged_out" | "loading" | "free" | "pro" | "internal" | "error"} MembershipStatus */
 
 export const MEMBERSHIP_STATUS = Object.freeze({
   LOGGED_OUT: "logged_out",
   LOADING: "loading",
   FREE: "free",
   PRO: "pro",
+  INTERNAL: "internal",
   ERROR: "error",
 })
 
 /**
  * Billing PRO chip only (`plan === "pro"`).
- * Detail features must use `detailAccess` — operators stay plan free / isPro false.
+ * Detail features must use `detailAccess` — INTERNAL operators stay isPro false.
  * @param {MembershipStatus | string | null | undefined} status
  * @returns {boolean}
  */
@@ -24,12 +25,22 @@ export function isProUnlocked(status) {
 }
 
 /**
+ * Internal ops (owner/operator) — not a paid subscription.
+ * @param {MembershipStatus | string | null | undefined} status
+ * @returns {boolean}
+ */
+export function isInternalUnlocked(status) {
+  return status === MEMBERSHIP_STATUS.INTERNAL
+}
+
+/**
  * Header plan badge label from server membership status.
  * Strict resolved plans only (no loading / logged out / error).
  * @param {MembershipStatus | string | null | undefined} status
- * @returns {"PRO" | "FREE" | null}
+ * @returns {"INTERNAL" | "PRO" | "FREE" | null}
  */
 export function membershipPlanBadgeLabel(status) {
+  if (status === MEMBERSHIP_STATUS.INTERNAL) return "INTERNAL"
   if (status === MEMBERSHIP_STATUS.PRO) return "PRO"
   if (status === MEMBERSHIP_STATUS.FREE) return "FREE"
   return null
@@ -37,12 +48,8 @@ export function membershipPlanBadgeLabel(status) {
 
 /**
  * Mobile/desktop header badge presentation.
- * - logged out → hidden
- * - loading → pending placeholder (keeps layout stable)
- * - error while signed-in → FREE chip (fail-closed display only; does not unlock PRO APIs)
- * - free / pro → matching chip
  * @param {MembershipStatus | string | null | undefined} status
- * @returns {{ kind: "hidden" | "pending" | "pro" | "free", label: string | null }}
+ * @returns {{ kind: "hidden" | "pending" | "internal" | "pro" | "free", label: string | null }}
  */
 export function membershipHeaderBadgeState(status) {
   if (status == null || status === MEMBERSHIP_STATUS.LOGGED_OUT) {
@@ -50,6 +57,9 @@ export function membershipHeaderBadgeState(status) {
   }
   if (status === MEMBERSHIP_STATUS.LOADING) {
     return { kind: "pending", label: "···" }
+  }
+  if (status === MEMBERSHIP_STATUS.INTERNAL) {
+    return { kind: "internal", label: "INTERNAL" }
   }
   if (status === MEMBERSHIP_STATUS.PRO) {
     return { kind: "pro", label: "PRO" }
@@ -63,34 +73,34 @@ export function membershipHeaderBadgeState(status) {
 
 /**
  * Caption under the signed-in user name on the desktop account card.
- * Driven by GET /api/me-membership only — never hardcoded Premium.
  * @param {MembershipStatus | string | null | undefined} status
- * @returns {string | null} null when logged out / unknown (caller should hide)
+ * @returns {string | null}
  */
 export function membershipAccountAccessCaption(status) {
   if (status == null || status === MEMBERSHIP_STATUS.LOGGED_OUT) return null
   if (status === MEMBERSHIP_STATUS.LOADING) return "확인 중…"
-  if (status === MEMBERSHIP_STATUS.PRO) return "Premium access"
+  if (status === MEMBERSHIP_STATUS.INTERNAL) return "운영자 계정"
+  if (status === MEMBERSHIP_STATUS.PRO) return "유료 회원"
   if (status === MEMBERSHIP_STATUS.FREE || status === MEMBERSHIP_STATUS.ERROR) {
-    return "Free access"
+    return "무료 회원"
   }
   return null
 }
 
 /**
- * Map API JSON to UI status. Never trust client-supplied plan.
+ * Map API JSON to UI status. Never trust client-invented plan outside the response body.
  * @param {{ plan?: unknown } | null | undefined} body
- * @returns {"free" | "pro"}
+ * @returns {"free" | "pro" | "internal"}
  */
 export function membershipStatusFromApiBody(body) {
   const plan = typeof body?.plan === "string" ? body.plan.trim().toLowerCase() : ""
-  return plan === "pro" ? MEMBERSHIP_STATUS.PRO : MEMBERSHIP_STATUS.FREE
+  if (plan === "internal") return MEMBERSHIP_STATUS.INTERNAL
+  if (plan === "pro") return MEMBERSHIP_STATUS.PRO
+  return MEMBERSHIP_STATUS.FREE
 }
 
 /**
  * Server-declared detail access. A missing flag stays closed.
- * This does not turn an operator into a PRO subscription.
- * Panic/DBB detail UI should unlock on this flag (not plan==="pro" alone).
  * @param {{ detailAccess?: unknown } | null | undefined} body
  * @returns {boolean}
  */
@@ -98,17 +108,17 @@ export function detailAccessFromApiBody(body) {
   return body?.detailAccess === true
 }
 
-/** @typedef {"pro" | "operator" | "free" | null} MembershipAudience */
+/** @typedef {"operator" | "member" | "pro" | "free" | null} MembershipAudience */
 
 /**
  * Server `audience` from GET /api/me-membership only.
- * Does not invent operator from plan or detailAccess.
+ * Accepts legacy "pro"/"free" for older responses; prefers "operator"/"member".
  * @param {{ audience?: unknown } | null | undefined} body
  * @returns {MembershipAudience}
  */
 export function audienceFromApiBody(body) {
   const raw = typeof body?.audience === "string" ? body.audience.trim().toLowerCase() : ""
-  if (raw === "operator" || raw === "pro" || raw === "free") return raw
+  if (raw === "operator" || raw === "member" || raw === "pro" || raw === "free") return raw
   return null
 }
 
@@ -141,12 +151,11 @@ export function isMembershipVerifyUiEnabled(hostname, opts = {}) {
 
 /**
  * Safe display model for membership verify panel (no tokens / PII).
- * Plan labels stay billing-only; OPERATOR is a separate audience badge.
  * @param {{
  *   isLoggedOut?: boolean
  *   isLoading?: boolean
  *   isError?: boolean
- *   plan?: "free" | "pro" | null
+ *   plan?: "free" | "pro" | "internal" | null
  *   ledgerStatus?: string | null
  *   source?: string | null
  *   reason?: string | null
@@ -188,7 +197,13 @@ export function membershipVerifyDisplayModel(input) {
     }
   }
   const planLabel =
-    input?.plan === "pro" ? "PRO" : input?.plan === "free" ? "FREE" : "—"
+    input?.plan === "internal"
+      ? "INTERNAL"
+      : input?.plan === "pro"
+        ? "PRO"
+        : input?.plan === "free"
+          ? "FREE"
+          : "—"
   return {
     phase: "ready",
     planLabel,

@@ -28,8 +28,16 @@ import {
 import { panicEmergencyHubPayload } from "../utils/panicEmergencyFallback.js"
 import { normalizePanicAccessTier } from "../content/ydsPanicAccessTier.js"
 import { withOptionalBearerAuth } from "../utils/firebaseIdTokenClient.js"
+import {
+  createPanicStagingBlockedError,
+  isPanicStagingModeFlagOn,
+  resolvePanicStagingWiring,
+} from "../panic/panicStagingMode.js"
+
 const PANIC_FETCH_RETRIES = 3
 const PANIC_FETCH_BACKOFF_MS = [400, 1200, 2500]
+
+export { resolvePanicStagingWiring, createPanicStagingBlockedError, isPanicStagingModeFlagOn }
 
 export function getApiBase() {
   return ""
@@ -47,6 +55,13 @@ export function isPanicHubEnabled() {
   const url = String(import.meta.env.VITE_SUPABASE_URL ?? "").trim()
   const key = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? "").trim()
   return on && Boolean(url && key)
+}
+
+function requirePanicStagingClientOrThrow() {
+  const wiring = resolvePanicStagingWiring(import.meta.env)
+  if (!wiring.flagOn) return { staging: false, wiring }
+  if (!wiring.ok) throw createPanicStagingBlockedError(wiring)
+  return { staging: true, wiring }
 }
 
 /** @returns {{ hubFlag: boolean, url: boolean, anonKey: boolean, enabled: boolean }} */
@@ -490,6 +505,58 @@ function normalizePanicPayload(data) {
   }
 }
 
+/**
+ * Preview/RC Hub OFF — 상대경로 `/api/panic?mode=latest` (vite proxy → Vercel).
+ * Hub ON의 fetchPanicHubLatest와 동일하게 `{ data }` unwrap + meta 보존.
+ * 값이 있어도 stale/probe/manual 여부는 호출측 신뢰성 필터가 판정한다.
+ */
+async function fetchLocalPanicLatestEnvelope(options = {}) {
+  const debugLog = options.debugLog !== false
+  const url = panicApiUrl("latest")
+  if (isDataTraceEnabled()) logFetchStart("panic-data-json-local", { url })
+  const res = await fetch(url, LIVE_JSON_GET_INIT)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const json = await res.json()
+  const rawData = json?.data
+  const hasData =
+    rawData != null &&
+    !(Array.isArray(rawData) && rawData.length === 0) &&
+    (typeof rawData === "object" || Array.isArray(rawData))
+  if (!hasData) throw new Error("panic_local_empty")
+  const data = normalizePanicPayload(Array.isArray(rawData) ? rawData[0] : rawData)
+  const meta = json.meta && typeof json.meta === "object" ? json.meta : {}
+  const serveSources = Array.isArray(meta.sources)
+    ? meta.sources.filter(Boolean).map((s) => String(s))
+    : []
+  const businessStale = !validatePanicData(data)
+  const enriched = {
+    ...data,
+    __fetchSource: json.emergency ? "EMERGENCY" : "API",
+    __fetchUrl: url,
+    __fetchedAt: Date.now(),
+    __isStale: Boolean(meta.isStale) || Boolean(json.emergency) || businessStale,
+    __meta: meta,
+    __serveSources: serveSources,
+    __emergency: Boolean(json.emergency),
+    isStale: Boolean(meta.isStale) || Boolean(json.emergency) || businessStale,
+  }
+  if (debugLog) {
+    console.log("[BOOT] panic local /api/panic", {
+      updatedAt: enriched.updatedAt ?? null,
+      isStale: enriched.__isStale,
+      sources: serveSources,
+    })
+  }
+  if (isDataTraceEnabled()) {
+    logFetchSuccess("panic-data-json-local", {
+      url,
+      isStale: enriched.__isStale,
+      sources: serveSources,
+    })
+  }
+  return enriched
+}
+
 export async function fetchPanicDataJson(options = {}) {
   const debugLog = options.debugLog !== false
   /** 허브가 켜진 배포는 Render 레거시로 폴백하지 않음 — 구형 샘플·기기 불일치 방지 */
@@ -540,6 +607,37 @@ export async function fetchPanicDataJson(options = {}) {
     if (isDataTraceEnabled()) logFetchSuccess("panic-data-json", { route: "hub", source: enriched.__fetchSource })
     return enriched
   }
+
+  /** Task 205 — Staging mode: same-origin `/api/panic` only; never Render fallback. */
+  const stagingWiring = resolvePanicStagingWiring(import.meta.env)
+  if (stagingWiring.flagOn) {
+    if (!stagingWiring.ok) {
+      const err = createPanicStagingBlockedError(stagingWiring)
+      if (isDataTraceEnabled()) logFetchFail("panic-data-json", err, { staging: true })
+      throw err
+    }
+    if (isDataTraceEnabled()) logFetchStart("panic-data-json", { path: "staging-local-api-only" })
+    const local = await fetchLocalPanicLatestEnvelope({ debugLog })
+    if (isDataTraceEnabled()) {
+      logFetchSuccess("panic-data-json", { route: "staging-local-api", source: local.__fetchSource })
+    }
+    return local
+  }
+
+  /** Hub OFF: 동일 Preview 출처 `/api/panic` 우선 — Render 레거시는 폴백만 유지 */
+  if (isDataTraceEnabled()) logFetchStart("panic-data-json", { path: "local-api-then-render" })
+  try {
+    const local = await fetchLocalPanicLatestEnvelope({ debugLog })
+    if (local?.vix != null && local?.fearGreed != null) {
+      if (isDataTraceEnabled()) {
+        logFetchSuccess("panic-data-json", { route: "local-api", source: local.__fetchSource })
+      }
+      return local
+    }
+  } catch (err) {
+    if (debugLog) console.warn("[BOOT] local /api/panic unavailable — try Render legacy", err)
+  }
+
   if (isDataTraceEnabled()) logFetchStart("panic-data-json", { path: "render-fallback", urls: buildPanicDataUrls() })
   const urls = buildPanicDataUrls().map((u) => withNoStoreQuery(u))
   let lastError = null
@@ -660,6 +758,16 @@ export async function submitManualPanicData(inputData) {
       type: typeof payload?.[key],
     })),
   )
+  const stagingGate = requirePanicStagingClientOrThrow()
+  if (stagingGate.staging) {
+    // Staging mode: Hub `/api/panic?mode=update` only — never Render legacy.
+    if (!isPanicHubEnabled()) {
+      const err = new Error("panic_staging_requires_hub")
+      err.code = "panic_staging_requires_hub"
+      err.stage = "panic_staging"
+      throw err
+    }
+  }
   if (isPanicHubEnabled()) {
     const url = panicApiUrl("update")
     const { res, out } = await postPanicSave(url, payload)
@@ -726,6 +834,12 @@ export async function submitManualPanicData(inputData) {
     }
     console.log("save response", response)
     return response
+  }
+  if (stagingGate.wiring.flagOn) {
+    // Flag ON but not active, or hub off: never fall back to Render.
+    const err = createPanicStagingBlockedError(stagingGate.wiring)
+    logSaveError("save error", err)
+    throw err
   }
   const base = getManualApiBase()
   const { res, out } = await postPanicSave(withNoStoreQuery(`${base}/update`), payload)

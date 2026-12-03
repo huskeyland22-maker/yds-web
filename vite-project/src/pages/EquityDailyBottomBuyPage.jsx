@@ -21,19 +21,25 @@ import {
   applyEquityDailyBottomBuyAccess,
   fetchEquityDailyBottomBuy,
 } from "../utils/equityDailyBottomBuyApi.js"
-import { equityCandidateConditionType, selectEquityBuyCandidates } from "../utils/equityDailyBottomBuyCandidates.js"
+import {
+  equityCandidateConditionType,
+  getDbbPriceLagDays,
+  isEquityPriceStale,
+  selectEquityBuyCandidates,
+} from "../utils/equityDailyBottomBuyCandidates.js"
 import {
   closeTickerPicker,
   EQUITY_HOLDING_DISPLAY,
   EQUITY_SUMMARY_PREVIEW_COUNT,
   equityProgressMeta,
   equityResearchDisplayList,
+  equityResearchToggleLabel,
   equitySummaryCatalog,
   equitySummaryRow,
-  equitySummaryToggleLabel,
   equitySummaryVisibleRows,
   equityTickerLabel,
   initialTickerPickerState,
+  partitionEquityCatalog,
   toggleTickerPicker,
   visibleResearchStocks,
 } from "../utils/equityResearchDisplay.js"
@@ -111,7 +117,7 @@ function CandidateFacts({ row }) {
   )
 }
 
-export default function EquityDailyBottomBuyPage() {
+export default function EquityDailyBottomBuyPage({ embedded = false } = {}) {
   const {
     isPro,
     detailAccess,
@@ -142,6 +148,7 @@ export default function EquityDailyBottomBuyPage() {
   const [extraViews, setExtraViews] = useState(null)
   const [holdingQuotes, setHoldingQuotes] = useState({})
   const [summaryOpen, setSummaryOpen] = useState(false)
+  const [researchOpen, setResearchOpen] = useState(false)
   const [recordsVersion, setRecordsVersion] = useState(0)
 
   useEffect(() => {
@@ -172,13 +179,17 @@ export default function EquityDailyBottomBuyPage() {
   const universeKey = universe.map((row) => row.symbol).join("|")
   const catalog = useMemo(() => equityResearchDisplayList(universe), [universe])
   const summaryCatalog = useMemo(() => equitySummaryCatalog(catalog), [catalog])
-  const orderedSummary = useMemo(
+  const partitioned = useMemo(
+    () => partitionEquityCatalog(universe, summaryCatalog),
+    [universe, summaryCatalog],
+  )
+  const orderedOperational = useMemo(
     () =>
-      sortByBuyConditionCount(summaryCatalog, (row) => {
+      sortByBuyConditionCount(partitioned.operational, (row) => {
         const chosen = chosenEquityView(row, signalViews, extraViews, payload)
         return scoredCountRank(chosen?.ok, chosen?.score)
       }),
-    [summaryCatalog, signalViews, extraViews, payload],
+    [partitioned.operational, signalViews, extraViews, payload],
   )
 
   useEffect(() => {
@@ -221,13 +232,16 @@ export default function EquityDailyBottomBuyPage() {
         }
         const packed = symbols.map((_, index) => views[index] || null)
         const ok = packed.filter((view) => view?.ok)
-        if (!ok.length) return
         setCandidateAsOf(ok.find((view) => view.asOf)?.asOf || null)
         setSignalViews(packed)
+        // Always end loading: empty candidate list ≠ “데이터 준비 중”
         setCandidates(selectEquityBuyCandidates(packed, symbols))
       })
       .catch((err) => {
         if (cancelled || ctrl.signal.aborted || err?.name === "AbortError") return
+        setSignalViews([])
+        setCandidates([])
+        setCandidateAsOf(null)
       })
 
     return () => {
@@ -379,6 +393,8 @@ export default function EquityDailyBottomBuyPage() {
   const detailPending = Boolean(view?.ok && view.symbol !== symbol)
   const priceText = formatPrice(view?.price)
   const atrText = formatAtr(view?.atrPct)
+  const priceStale = detailMatchesSymbol ? isEquityPriceStale(view) : false
+  const priceLagDays = detailMatchesSymbol ? getDbbPriceLagDays(view?.asOf) : null
   const conditionType = detailMatchesSymbol ? equityCandidateConditionType(view) : null
   const dd120Text = detailMatchesSymbol ? formatDd120(view?.dd120) : null
   const selectedProgress = buyProgress.find((item) => item.symbol === symbol) || null
@@ -399,18 +415,27 @@ export default function EquityDailyBottomBuyPage() {
       symbol: view.symbol || symbol || null,
       scoreNOf4: view.score ?? null,
       stageLabel: view.state?.label || null,
-      buyOk: Boolean(view.ok),
+      // Data-handoff gate only (not N/4). Stale/missing as-of must not claim a live buy context.
+      buyOk:
+        Boolean(view.ok) &&
+        Number(view.price) > 0 &&
+        typeof view.asOf === "string" &&
+        !isEquityPriceStale(view),
       priceAsOf: view.asOf || null,
     }
   }, [detailMatchesSymbol, view, symbol])
 
   return (
     <div className="yds-dbb yds-dbb--equity-dash min-w-0 w-full">
-      <header className="yds-dbb__hero">
-        <p className="yds-dbb__kicker">EQUITY DAILY BOTTOM BUY</p>
-        <h1 className="yds-dbb__title">개별 종목 Daily Bottom Buy</h1>
-        <p className="yds-dbb__lead">개별 종목의 조정/과매도 상태를 확인하는 READ-ONLY 화면</p>
-      </header>
+      {embedded ? null : (
+        <header className="yds-dbb__hero">
+          <p className="yds-dbb__kicker">EQUITY DAILY BOTTOM BUY</p>
+          <h1 className="yds-dbb__title">개별 종목 Daily Bottom Buy</h1>
+          <p className="yds-dbb__lead">
+            운영 워치 20종 N/4 신호 · READ-ONLY · 매수 신호 ≠ 실제 매수 · 연구 유니버스와 분리
+          </p>
+        </header>
+      )}
 
       <DbbMembershipAccessNotice cta={audienceCta} />
 
@@ -442,9 +467,11 @@ export default function EquityDailyBottomBuyPage() {
         <h2 className="yds-dbb-section__title">오늘의 조정매수 후보</h2>
         {candidateAsOf ? <p className="yds-dbb__meta mt-2">기준일 {candidateAsOf}</p> : null}
         {candidates === null ? (
-          <p className="yds-dbb__status">데이터 준비 중</p>
+          <p className="yds-dbb__status">데이터 준비 중 · 조건 미충족과 구분</p>
         ) : candidates.length === 0 ? (
-          <p className="yds-dbb__status">현재 조정매수 후보가 없습니다.</p>
+          <p className="yds-dbb__status">
+            운영 워치 기준 조건 미충족 · 후보 없음 (신호 없음 ≠ 데이터 없음 · 자동 주문 없음)
+          </p>
         ) : (
           <ul className="yds-dbb-cands">
             {candidates.map((row) => {
@@ -589,6 +616,11 @@ export default function EquityDailyBottomBuyPage() {
                 ) : null}
                 <p className="yds-dbb__meta">기준일 {view.asOf}</p>
                 {view.source === "cache" ? <p className="yds-dbb__meta">저장된 시세 기준</p> : null}
+                {priceStale ? (
+                  <p className="yds-dbb__meta" role="status">
+                    데이터 지연 · 가격 기준일이 {priceLagDays}일 전 · 정상 매수 후보로 표시하지 않습니다
+                  </p>
+                ) : null}
               </section>
 
               <section
@@ -691,7 +723,7 @@ export default function EquityDailyBottomBuyPage() {
           ) : null}
         </div>
 
-        <CreditCycleBtdContextPanel buySide={creditBuySide} />
+        {embedded ? null : <CreditCycleBtdContextPanel buySide={creditBuySide} />}
 
         <section className="yds-dbb-card yds-dbb-dash__trade" aria-label="매수 기록">
           <h2 className="yds-dbb-section__title">매수 기록</h2>
@@ -771,29 +803,31 @@ export default function EquityDailyBottomBuyPage() {
         </section>
       </div>
 
-      <section className="yds-dbb-section yds-dbb-all-section" aria-label="전체 개별 종목 목록">
+      <section className="yds-dbb-section yds-dbb-all-section" aria-label="운영 워치 종목">
         <header className="yds-dbb-section__head">
-          <h2 className="yds-dbb-section__title">전체 개별 종목 목록</h2>
-          <p className="yds-dbb__meta">후보·보유와 별도로 워치리스트 전체를 훑어볼 수 있습니다.</p>
+          <h2 className="yds-dbb-section__title">운영 워치 {partitioned.operationalCount}종</h2>
+          <p className="yds-dbb__meta">
+            Live Operational Universe · N/4 신호 대상 · 연구 목록과 분리
+          </p>
         </header>
         <div className="yds-dbb-all yds-dbb-all--cards">
-          {equitySummaryVisibleRows(orderedSummary, summaryOpen).map((row) => {
+          {equitySummaryVisibleRows(orderedOperational, summaryOpen).map((row) => {
             const chosen = chosenEquityView(row, signalViews, extraViews, payload)
             const summary = equitySummaryRow(chosen)
-            const pending = row.holding ? extraViews == null : signalViews == null
-            const theme = row.holding ? row.group : chosen?.group || row.group || ""
+            const pending = signalViews == null
+            const theme = chosen?.group || row.group || ""
             return (
               <button
-                key={`all-${row.symbol}`}
+                key={`ops-${row.symbol}`}
                 type="button"
                 className={`yds-dbb-all__row${row.symbol === symbol ? " is-selected" : ""}`}
                 aria-pressed={row.symbol === symbol}
                 onClick={() => setSymbol(row.symbol)}
               >
                 <span className="yds-dbb-all__sym">{row.symbol}</span>
-                <span className={`yds-dbb-all__theme${row.holding ? " is-holding" : ""}`}>
+                <span className="yds-dbb-all__theme">
                   <span className="yds-dbb-all__theme-text">{pending ? "" : theme || "그룹 없음"}</span>
-                  {row.holding ? <span className="yds-dbb-all__hold">보유</span> : null}
+                  <span className="yds-dbb-all__hold">운영</span>
                 </span>
                 {pending ? (
                   <span className="yds-dbb-all__stage">불러오는 중</span>
@@ -809,17 +843,82 @@ export default function EquityDailyBottomBuyPage() {
             )
           })}
         </div>
-        {summaryCatalog.length > EQUITY_SUMMARY_PREVIEW_COUNT ? (
+        {orderedOperational.length > EQUITY_SUMMARY_PREVIEW_COUNT ? (
           <button
             type="button"
             className="yds-dbb-all__more"
             aria-expanded={summaryOpen}
             onClick={() => setSummaryOpen((open) => !open)}
           >
-            {equitySummaryToggleLabel(summaryCatalog.length, summaryOpen)}
+            {summaryOpen ? "운영 목록 접기 ▲" : `운영 워치 전체 ${orderedOperational.length}종 보기 ▼`}
           </button>
         ) : null}
       </section>
+
+      {partitioned.researchCount > 0 || partitioned.holdingCount > 0 ? (
+        <section className="yds-dbb-section yds-dbb-all-section" aria-label="연구·참고 종목 목록">
+          <header className="yds-dbb-section__head">
+            <h2 className="yds-dbb-section__title">연구·참고 목록</h2>
+            <p className="yds-dbb__meta">
+              Research / 보유 표시용 · 운영 워치가 아님 · 후보 집계에 넣지 않음
+            </p>
+          </header>
+          {researchOpen ? (
+            <div className="yds-dbb-all yds-dbb-all--cards">
+              {[...partitioned.researchOnly, ...partitioned.holdingsOnly].map((row) => {
+                const chosen = chosenEquityView(row, signalViews, extraViews, payload)
+                const summary = equitySummaryRow(chosen)
+                const pending = extraViews == null
+                const theme = row.holding ? row.group : chosen?.group || row.group || ""
+                return (
+                  <button
+                    key={`research-${row.symbol}`}
+                    type="button"
+                    className={`yds-dbb-all__row${row.symbol === symbol ? " is-selected" : ""}`}
+                    aria-pressed={row.symbol === symbol}
+                    onClick={() => setSymbol(row.symbol)}
+                  >
+                    <span className="yds-dbb-all__sym">{row.symbol}</span>
+                    <span className={`yds-dbb-all__theme${row.holding ? " is-holding" : ""}`}>
+                      <span className="yds-dbb-all__theme-text">{pending ? "" : theme || "그룹 없음"}</span>
+                      <span className="yds-dbb-all__hold">{row.holding ? "보유표시" : "연구"}</span>
+                    </span>
+                    {pending ? (
+                      <span className="yds-dbb-all__stage">불러오는 중</span>
+                    ) : summary.countText === "—" ? (
+                      <span className="yds-dbb-all__stage">참고·미집계</span>
+                    ) : (
+                      <>
+                        <span className="yds-dbb-all__count">{summary.countText}</span>
+                        <span className={`yds-dbb-all__stage is-${summary.stageClass}`}>
+                          참고 · {summary.stageLabel}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="yds-dbb__status">
+              연구 {partitioned.researchCount}종
+              {partitioned.holdingCount ? ` · 보유표시 ${partitioned.holdingCount}종` : ""} · 운영 후보와
+              합치지 않습니다.
+            </p>
+          )}
+          <button
+            type="button"
+            className="yds-dbb-all__more"
+            aria-expanded={researchOpen}
+            onClick={() => setResearchOpen((open) => !open)}
+          >
+            {equityResearchToggleLabel(
+              partitioned.researchCount + partitioned.holdingCount,
+              researchOpen,
+            )}
+          </button>
+        </section>
+      ) : null}
     </div>
   )
 }

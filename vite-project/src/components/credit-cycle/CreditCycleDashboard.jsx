@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
   Legend,
   Line,
@@ -13,16 +15,21 @@ import {
 import { loadCreditCycleUiModel, UI_FEED_STATUS } from "../../credit-cycle/creditCycleBridge.js"
 import {
   ANALYSIS_LENSES,
+  CREDIT_CYCLE_DIAGRAM_STEPS,
   HISTORY_COMPARE_COPY,
   INDICATOR_DETAIL_COPY,
   REGIME_GUIDE,
+  REGIME_SHORT_KO,
   STRATEGY_FRAMES,
   STRATEGY_LINK_INTRO,
   TABS,
   buildIndicatorAnalysis,
   buildSummaryAnalysis,
+  creditRiskLevelLabel,
   summarizeCciPath,
 } from "../../credit-cycle/creditCycleContent.js"
+import { buildCreditPositionGaugeModel } from "../../content/ydsPositionGaugeModel.js"
+import YdsPositionGauge from "../home/YdsPositionGauge.jsx"
 
 function fmt(n, suffix = "") {
   if (n == null || !Number.isFinite(Number(n))) return "—"
@@ -34,6 +41,107 @@ function deltaClass(d) {
   if (d > 0) return "yds-cc__delta--up"
   if (d < 0) return "yds-cc__delta--down"
   return ""
+}
+
+function qualityTone(q) {
+  const u = String(q || "").toUpperCase()
+  if (u === "STALE") return "stale"
+  if (u === "DELAYED") return "delayed"
+  if (u === "MISSING" || u === "INVALID" || u === "VINTAGE_UNAVAILABLE") return "missing"
+  if (u === "LICENSE_RESTRICTED") return "license_restricted"
+  if (u === "VALID") return "valid"
+  return "na"
+}
+
+function indicatorRowClass(row) {
+  const u = String(row?.freshnessStatus || row?.quality || "").toUpperCase()
+  if (u === "STALE") return "yds-cc__row--stale"
+  if (u === "DELAYED") return "yds-cc__row--delayed"
+  if (u === "MISSING" || u === "INVALID" || u === "VINTAGE_UNAVAILABLE") return "yds-cc__row--missing"
+  return undefined
+}
+
+function DataCompletenessPanel({ model }) {
+  const dc = model?.dataCompleteness
+  if (!dc) return null
+  const collection = model.collectionHealth
+  const lines = []
+  if (dc.staleCount > 0) {
+    lines.push(`STALE ${dc.staleCount}: ${dc.staleIndicators.join(", ")}`)
+  }
+  if (dc.delayedCount > 0) {
+    lines.push(`DELAYED ${dc.delayedCount}: ${dc.delayedIndicators.join(", ")}`)
+  }
+  if (dc.missingCount > 0) {
+    lines.push(`MISSING ${dc.missingCount}: ${dc.missingIndicators.join(", ")}`)
+  }
+  if (!lines.length) {
+    lines.push("license_safe 5개 지표 품질 이상 없음 (VALID)")
+  }
+  return (
+    <section className="yds-cc__trust" aria-label="데이터 완전성">
+      <div className="yds-cc__panel-head">
+        <h2>데이터 완전성</h2>
+        <p className="yds-cc__hint">license_safe 5개 기준 · CCI 계산과 분리된 표시 정보</p>
+      </div>
+      <dl className="yds-cc__kv yds-cc__kv--compact">
+        <div>
+          <dt>STALE</dt>
+          <dd>{dc.staleCount}</dd>
+        </div>
+        <div>
+          <dt>DELAYED</dt>
+          <dd>{dc.delayedCount}</dd>
+        </div>
+        <div>
+          <dt>MISSING</dt>
+          <dd>{dc.missingCount}</dd>
+        </div>
+        <div>
+          <dt>STALE 가중치 비중</dt>
+          <dd>{fmt(formatScorePct(dc.staleWeightShare), "%")}</dd>
+        </div>
+        <div>
+          <dt>일별 STALE</dt>
+          <dd>{dc.dailyStale ? "있음" : "없음"}</dd>
+        </div>
+        <div>
+          <dt>분기 STALE</dt>
+          <dd>{dc.quarterlyStale ? "있음" : "없음"}</dd>
+        </div>
+      </dl>
+      <ul className="yds-cc__trust-list">
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      {collection && (
+        <dl className="yds-cc__kv yds-cc__kv--compact yds-cc__trust-collection">
+          <div>
+            <dt>수집 상태</dt>
+            <dd>{collection.collectionStatus}</dd>
+          </div>
+          {collection.lastSuccessfulFetchAt && (
+            <div>
+              <dt>최근 성공 수집</dt>
+              <dd>{String(collection.lastSuccessfulFetchAt).slice(0, 19)}</dd>
+            </div>
+          )}
+          {collection.collectionError && (
+            <div>
+              <dt>수집 오류</dt>
+              <dd>{collection.collectionError}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </section>
+  )
+}
+
+function formatScorePct(share) {
+  if (share == null || !Number.isFinite(Number(share))) return null
+  return Number((Number(share) * 100).toFixed(1))
 }
 
 function AnalysisTriad({ analysis }) {
@@ -136,23 +244,28 @@ export default function CreditCycleDashboard() {
               : model.feedStatus
 
   return (
-    <div className="yds-cc">
-      <header className="yds-cc__header">
-        <div>
-          <p className="yds-cc__eyebrow">CREDIT CYCLE · 투자 인사이트</p>
-          <h1 className="yds-cc__title">신용 사이클</h1>
-          <p className="yds-cc__sub">
-            금융시스템 신용위험 분석 · Panic(VIX·CNN·Put/Call)과 독립 · License-safe CCI · 저점
-            매수 전략의 보조 참고
-          </p>
+    <div className="yds-cc yds-cc--monitor">
+      <header className="yds-cc__header yds-cc__header--hero">
+        <div className="yds-cc__header-main">
+          <span className="yds-cc__shield" aria-hidden>
+            ◈
+          </span>
+          <div>
+            <h1 className="yds-cc__title">
+              신용 사이클 <span className="yds-cc__title-en">Credit Cycle</span>
+            </h1>
+            <p className="yds-cc__sub">
+              신용 경색을 미리 감지하는 금융시장 신용 위험 모니터링
+            </p>
+          </div>
         </div>
         <div className="yds-cc__meta">
-          <span className="yds-cc__badge">{feedBadge}</span>
-          <span className="yds-cc__badge yds-cc__badge--pit">{model.pitLabel}</span>
-          <p className="yds-cc__meta-line">기준일 {model.asOf || "—"}</p>
-          <p className="yds-cc__meta-line muted">
-            갱신 {model.updatedAt ? String(model.updatedAt).slice(0, 19) : "—"}
+          <p className="yds-cc__meta-line yds-cc__meta-line--stamp">
+            <span aria-hidden>⏱</span> 업데이트: <strong>{model.asOf || "—"}</strong>
+            <em>(미국장 종가 기준)</em>
           </p>
+          <span className="yds-cc__badge">{feedBadge}</span>
+          <span className="yds-cc__badge yds-cc__badge--pit">{model.pitLabel || "—"}</span>
         </div>
       </header>
 
@@ -162,19 +275,8 @@ export default function CreditCycleDashboard() {
             {model.stagingApiNote ||
               "Staging API 검증용 테스트 시드가 감지되었습니다. 시장 데이터로 표시하지 않습니다."}
           </p>
-          {model.testSeed?.asOf && (
-            <p className="yds-cc__hint">
-              테스트 시드 메타: asOf={model.testSeed.asOf}
-              {model.testSeed.cci != null ? ` · CCI=${model.testSeed.cci}` : ""} · 시장 관측 아님
-            </p>
-          )}
         </aside>
       )}
-
-      <aside className="yds-cc__signal-note" role="note">
-        CCI는 매수·매도 신호가 아닙니다. 안전·위험·매수 구간으로 단정하지 않으며, Panic 점수와
-        합산하지 않습니다.
-      </aside>
 
       <nav className="yds-cc__tabs" aria-label="신용 사이클 섹션">
         {TABS.map((t) => (
@@ -220,128 +322,316 @@ export default function CreditCycleDashboard() {
   )
 }
 
-function Overview({ model, chartData, onSelectIndicator }) {
-  const analysis = useMemo(() => buildSummaryAnalysis(model), [model])
-  const staleRows = (model.indicators || []).filter(
-    (r) => !r.licenseRestricted && String(r.quality).toUpperCase() === "STALE",
+const SUMMARY_METRIC_ORDER = [
+  { id: "hy", label: "HY Spread" },
+  { id: "bbb", label: "BBB Spread" },
+  { id: "sloos", label: "SLOOS 대출태도" },
+  { id: "term_spread", label: "장단기 금리차", synthetic: true },
+  { id: "sofr", label: "SOFR 금리", synthetic: true },
+  { id: "cre", label: "CRE/중소은행" },
+]
+
+const GAUGE_BAND_KO = {
+  low: "안정",
+  below_avg: "안정",
+  watch: "경계",
+  elevated: "주의",
+  extreme: "위험",
+}
+
+function pickIndicator(model, id) {
+  return (model?.indicators || []).find((row) => row.id === id) || null
+}
+
+function formatSummaryLine(row, synthetic) {
+  if (synthetic || !row) {
+    return {
+      tone: "muted",
+      status: "데이터 없음",
+      detail: "엔진 미연결",
+      text: "데이터 없음 · 엔진 미연결",
+      mark: "○",
+    }
+  }
+  if (row.licenseRestricted) {
+    return {
+      tone: "muted",
+      status: "비공개",
+      detail: "라이선스 제한",
+      text: "비공개 · 라이선스 제한",
+      mark: "○",
+    }
+  }
+  const level = creditRiskLevelLabel(row.riskScore)
+  const delta = row.valueDelta ?? row.delta
+  const deltaText =
+    delta == null || !Number.isFinite(Number(delta))
+      ? "—"
+      : `${Number(delta) > 0 ? "+" : ""}${delta}`
+  const valueText =
+    row.valueDisplay != null && row.valueDisplay !== ""
+      ? String(row.valueDisplay)
+      : row.riskScore != null
+        ? `점수 ${row.riskScore}`
+        : "—"
+  const tone =
+    level?.tone === "green"
+      ? "good"
+      : level?.tone === "red" || level?.tone === "orange"
+        ? "warn"
+        : "neutral"
+  const status = level?.label || row.statusLabel || "관찰"
+  return {
+    tone,
+    status,
+    detail: `${valueText} · ${deltaText}`,
+    text: `${status} · ${valueText}${deltaText === "—" ? "" : ` ${deltaText}`}`,
+    mark: tone === "good" ? "✓" : tone === "warn" ? "!" : "•",
+  }
+}
+
+/** ResponsiveContainer 폭 0 버그 회피 — ResizeObserver로 명시 폭 측정 */
+function useElementWidth(minWidth = 1) {
+  const ref = useRef(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    const update = () => {
+      const next = Math.floor(el.getBoundingClientRect().width)
+      setWidth(next >= minWidth ? next : 0)
+    }
+    update()
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null
+    ro?.observe(el)
+    window.addEventListener("resize", update)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener("resize", update)
+    }
+  }, [minWidth])
+  return [ref, width]
+}
+
+function CciTrendChart({ data }) {
+  const [wrapRef, width] = useElementWidth(40)
+  const points = useMemo(
+    () =>
+      (data || [])
+        .filter((p) => p && p.cci != null && Number.isFinite(Number(p.cci)))
+        .map((p) => ({
+          asOf: String(p.asOf || "").slice(0, 10),
+          cci: Number(p.cci),
+        }))
+        .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.asOf)),
+    [data],
   )
+
+  if (!points.length) {
+    return (
+      <div className="yds-cc__empty yds-cc__empty--chart" role="status">
+        <p>시계열 데이터 미연결</p>
+        <span>CCI path가 준비되면 여기에 표시합니다. HY·BBB 원시 시계열은 라이선스 제한으로 그리지 않습니다.</span>
+      </div>
+    )
+  }
+
+  const height = 300
+
+  return (
+    <div className="yds-cc__chart" ref={wrapRef}>
+      {width > 0 ? (
+        <AreaChart
+          width={width}
+          height={height}
+          data={points}
+          margin={{ top: 12, right: 16, left: 4, bottom: 8 }}
+        >
+          <defs>
+            <linearGradient id="ydsCcCciFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#a855f7" stopOpacity={0.35} />
+              <stop offset="100%" stopColor="#a855f7" stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid stroke="rgba(148,163,184,0.14)" vertical={false} />
+          <XAxis
+            dataKey="asOf"
+            tick={{ fill: "#94a3b8", fontSize: 11 }}
+            minTickGap={36}
+            tickFormatter={(v) => String(v).slice(0, 7)}
+          />
+          <YAxis
+            domain={[0, 100]}
+            tick={{ fill: "#94a3b8", fontSize: 11 }}
+            width={36}
+            label={{
+              value: "CCI",
+              angle: -90,
+              position: "insideLeft",
+              fill: "#64748b",
+              fontSize: 10,
+            }}
+          />
+          <Tooltip
+            contentStyle={{
+              background: "#12162a",
+              border: "1px solid rgba(148,163,184,0.25)",
+              borderRadius: 8,
+            }}
+            formatter={(value) => [`${value}`, "CCI"]}
+            labelFormatter={(label) => `기준 ${label}`}
+          />
+          <Area
+            type="monotone"
+            dataKey="cci"
+            name="CCI"
+            stroke="#c084fc"
+            strokeWidth={2.5}
+            fill="url(#ydsCcCciFill)"
+            dot={false}
+            isAnimationActive={false}
+            connectNulls={false}
+          />
+        </AreaChart>
+      ) : (
+        <div className="yds-cc__chart-pending" aria-hidden>
+          차트 영역 준비 중…
+        </div>
+      )}
+      <p className="yds-cc__chart-unit">단위: CCI 0–100 · License-safe 경로</p>
+    </div>
+  )
+}
+
+function Overview({ model, chartData, onSelectIndicator }) {
+  const staleRows = useMemo(
+    () =>
+      (model.indicators || []).filter(
+        (r) => !r.licenseRestricted && String(r.quality).toUpperCase() === "STALE",
+      ),
+    [model.indicators],
+  )
+  const regimeId = model.regime?.id || model.regime?.label || null
+  const regimeKo = (regimeId && REGIME_SHORT_KO[regimeId]) || regimeId || "미확정"
+  const guide = REGIME_GUIDE.find((g) => g.id === regimeId) || null
+
+  const gaugeModel = useMemo(() => {
+    const staleNames = staleRows.map((r) => r.label || r.id)
+    const base = buildCreditPositionGaugeModel({
+      cci: model.cci,
+      cciDisplay: model.cci == null ? "—" : String(model.cci),
+      regime: regimeId,
+      asOf: model.asOf,
+      hold: model.hold,
+      pitLabel: model.pitLabel,
+      statusLabel: model.statusLabel,
+      staleNames,
+      testSeedOnly: model.testSeedOnly,
+    })
+    if (!base.ready) return base
+    const bandId = base.bands?.find((b) => model.cci >= b.min && model.cci <= b.max)?.id
+    return {
+      ...base,
+      unit: " / 100",
+      stageLabel: GAUGE_BAND_KO[bandId] || base.stageLabel || "확인",
+      stageBlurb: null,
+      footnotes: [],
+    }
+  }, [model, regimeId, staleRows])
+
+  const diagramSteps = useMemo(() => {
+    return CREDIT_CYCLE_DIAGRAM_STEPS.map((step) => ({
+      ...step,
+      active: regimeId ? step.regimes.includes(regimeId) : false,
+    }))
+  }, [regimeId])
+
+  const activeStep = diagramSteps.find((s) => s.active)
+
+  const summaryMetrics = SUMMARY_METRIC_ORDER.map((spec) => {
+    const row = spec.synthetic ? null : pickIndicator(model, spec.id)
+    return { ...spec, row, line: formatSummaryLine(row, spec.synthetic) }
+  })
 
   return (
     <>
-      <section className="yds-cc__cards" aria-label="종합 현황">
-        <article className="yds-cc__card yds-cc__card--score">
-          <h2>신용위험 종합 점수 (CCI)</h2>
-          <p className="yds-cc__score">{model.cci == null ? "—" : model.cci}</p>
-          <p className={`yds-cc__delta ${deltaClass(model.cciDelta)}`}>
-            이전 대비 {model.cciDelta == null ? "—" : `${model.cciDelta > 0 ? "+" : ""}${model.cciDelta}`}
-          </p>
-          <ul className="yds-cc__kv">
-            <li>
-              <span>기준일</span>
-              <strong>{model.asOf || "—"}</strong>
-            </li>
-            <li>
-              <span>Coverage</span>
-              <strong>{fmt(model.coveragePct, "%")}</strong>
-            </li>
-            <li>
-              <span>신뢰도</span>
-              <strong>{model.confidence || "—"}</strong>
-            </li>
-            <li>
-              <span>PIT / 상태</span>
-              <strong>
-                {model.pitLabel} · {model.statusLabel}
-              </strong>
-            </li>
-          </ul>
-          {model.hold && <p className="yds-cc__hold">HOLD · {model.holdReason || "해석 보류"}</p>}
-        </article>
-
-        <article className="yds-cc__card yds-cc__card--regime">
-          <h2>데이터 신뢰도</h2>
-          <p className="yds-cc__regime-name">{model.pitLabel || "—"}</p>
-          <p className="yds-cc__body">
-            {model.pitLabel === "NON_PIT"
-              ? "현재 표시는 NON_PIT입니다. 이후 개정·지연 발표가 반영된 vintage일 수 있어, 당시 투자자 시점의 실시간 정보처럼 읽지 마세요."
-              : model.pitLabel === "PIT"
-                ? "PIT로 표기된 구간은 당시 가용 정보 기준 연구 경로입니다. 상단 실데이터와 혼동하지 마세요."
-                : "PIT 구분이 명확하지 않으면 해석을 보수적으로 둡니다."}
-          </p>
-          {staleRows.length > 0 && (
-            <p className="yds-cc__stale-callout">
-              STALE 지표: {staleRows.map((r) => r.label).join(", ")} · 해당 채널의 최신성을 낮게
-              봅니다.
-            </p>
-          )}
-          <p className="yds-cc__hint">
-            국면 가설: {model.regime?.label || "미확정"} · 국면 ≠ 경고·매매 신호
+      <section className="yds-cc__hero-row" aria-label="핵심 대시보드">
+        <article className="yds-cc__dash-card yds-cc__dash-card--gauge">
+          <h2>
+            신용 사이클 위험 지수 <span className="yds-cc__info" title="License-safe CCI · 매수 신호 아님">ⓘ</span>
+          </h2>
+          <div className="yds-cc__gauge-wrap">
+            <YdsPositionGauge model={gaugeModel} title="" size="panel" />
+          </div>
+          <p className="yds-cc__gauge-note">
+            CCI는 매수·매도 신호가 아닙니다 · Panic과 합산하지 않음 · {model.pitLabel || "—"}
           </p>
         </article>
 
-        <article className="yds-cc__card yds-cc__card--summary">
-          <h2>신용 환경 한줄 요약</h2>
-          <ul className="yds-cc__narrative">
-            {(model.narrative || []).slice(0, 4).map((line) => (
-              <li key={line}>{line}</li>
+        <article className="yds-cc__dash-card yds-cc__dash-card--regime">
+          <h2>신용 사이클 국면</h2>
+          <p className={`yds-cc__regime-line is-${activeStep?.tone || "muted"}`}>
+            <span className="yds-cc__regime-dot" aria-hidden />
+            <strong>
+              {regimeKo}
+              {regimeId ? ` (${regimeId === "Expansion" ? "Expanding" : regimeId})` : ""}
+            </strong>
+          </p>
+          <p className="yds-cc__body yds-cc__body--regime">
+            {guide?.meaning || "국면 판정을 확정할 데이터가 부족합니다."}
+          </p>
+          <dl className="yds-cc__kv yds-cc__kv--compact">
+            <div>
+              <dt>Coverage</dt>
+              <dd>{fmt(model.coveragePct, "%")}</dd>
+            </div>
+            <div>
+              <dt>PIT</dt>
+              <dd>{model.pitLabel || "—"}</dd>
+            </div>
+            <div>
+              <dt>상태</dt>
+              <dd>{model.statusLabel || "—"}</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article className="yds-cc__dash-card yds-cc__dash-card--summary">
+          <h2>핵심 요약 <em>(전일 대비)</em></h2>
+          <ul className="yds-cc__summary-checks">
+            {summaryMetrics.map((m) => (
+              <li key={m.id} className={`is-${m.line.tone}`}>
+                <button
+                  type="button"
+                  className="yds-cc__summary-check"
+                  onClick={() => m.row && onSelectIndicator(m.id)}
+                  disabled={!m.row || m.row.licenseRestricted}
+                >
+                  <span className="yds-cc__summary-mark" aria-hidden>
+                    {m.line.mark}
+                  </span>
+                  <span className="yds-cc__summary-label">{m.label}</span>
+                  <span className="yds-cc__summary-status">{m.line.status}</span>
+                  <span className="yds-cc__summary-text">{m.line.detail}</span>
+                </button>
+              </li>
             ))}
           </ul>
-          <p className="yds-cc__hint">아래 분석 블록에서 사실·해석·미확인을 구분합니다.</p>
         </article>
-      </section>
-
-      <section className="yds-cc__analysis" aria-label="종합 분석">
-        <div className="yds-cc__panel-head">
-          <h2>현재 데이터가 말하는 것 / 말하지 못하는 것</h2>
-        </div>
-        <AnalysisTriad analysis={analysis} />
       </section>
 
       <section className="yds-cc__mid" aria-label="추세와 지표">
         <div className="yds-cc__chart-panel">
           <div className="yds-cc__panel-head">
-            <h2>License-safe CCI 추이</h2>
-            <span className="yds-cc__hint">
-              {model.feedStatus === UI_FEED_STATUS.LICENSE_SAFE_LOCAL
-                ? "License-safe NON_PIT · FRED/FDIC 캐시 · 0–100"
-                : model.feedStatus === UI_FEED_STATUS.LOCAL_CACHE
-                  ? "로컬 캐시 NON_PIT · 0–100 · 단위 혼용 없음"
-                  : model.feedStatus === UI_FEED_STATUS.STAGING_API
-                    ? "Staging license-safe · 0–100 · 테스트 시드 제외"
-                    : "연구 경로 · 0–100 · 단위 혼용 없음"}
-            </span>
+            <h2>신용 위험 주요 지표 추이</h2>
+            <ul className="yds-cc__chart-legend" aria-label="범례">
+              <li className="is-cci">CCI (License-safe) · 연결</li>
+              <li className="is-hy">HY Spread · 비공개</li>
+              <li className="is-bbb">BBB Spread · 비공개</li>
+              <li className="is-term">장단기 · 미연결</li>
+            </ul>
           </div>
-          {chartData.length ? (
-            <div className="yds-cc__chart">
-              <ResponsiveContainer width="100%" height={320}>
-                <LineChart data={chartData} margin={{ top: 12, right: 16, left: 4, bottom: 8 }}>
-                  <CartesianGrid stroke="rgba(148,163,184,0.15)" strokeDasharray="3 3" />
-                  <XAxis dataKey="asOf" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={28} />
-                  <YAxis domain={[0, 100]} tick={{ fill: "#94a3b8", fontSize: 11 }} width={40} />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#0f172a",
-                      border: "1px solid #334155",
-                      borderRadius: 8,
-                    }}
-                  />
-                  <Legend />
-                  <Line
-                    type="monotone"
-                    dataKey="cci"
-                    name="CCI"
-                    stroke="#c4b5fd"
-                    strokeWidth={3}
-                    dot={false}
-                    isAnimationActive={false}
-                    connectNulls={false}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <p className="yds-cc__empty">시계열 데이터 준비 중 · 임의 수치 없음</p>
-          )}
+          <CciTrendChart data={chartData} />
         </div>
 
         <div className="yds-cc__table-panel">
@@ -354,76 +644,95 @@ function Overview({ model, chartData, onSelectIndicator }) {
                 <tr>
                   <th>지표</th>
                   <th>현재값</th>
-                  <th>Δ값</th>
-                  <th>위험점수</th>
+                  <th>전일대비</th>
                   <th>관측일</th>
-                  <th>상태</th>
+                  <th>품질</th>
+                  <th>위험도</th>
                 </tr>
               </thead>
               <tbody>
-                {model.indicators.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={
-                      String(row.quality).toUpperCase() === "STALE" ? "yds-cc__row--stale" : undefined
-                    }
-                  >
-                    <td>
-                      <button
-                        type="button"
-                        className="yds-cc__linkish"
-                        onClick={() => onSelectIndicator(row.id)}
-                      >
-                        {row.label}
-                      </button>
-                    </td>
-                    <td>{row.licenseRestricted ? "비공개" : fmt(row.valueDisplay)}</td>
-                    <td className={deltaClass(row.valueDelta ?? row.delta)}>
-                      {row.licenseRestricted ? "—" : fmt(row.valueDelta ?? row.delta)}
-                    </td>
-                    <td>{row.licenseRestricted ? "비공개" : fmt(row.riskScore)}</td>
-                    <td>{row.observationDate || row.asOf || "—"}</td>
-                    <td>
-                      <span
-                        className={`yds-cc__pill yds-cc__pill--${row.quality?.toLowerCase() || "na"}`}
-                      >
-                        {row.statusLabel}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {model.indicators.map((row) => {
+                  const level = row.licenseRestricted ? null : creditRiskLevelLabel(row.riskScore)
+                  const freshness = row.freshnessStatus || row.quality
+                  return (
+                    <tr key={row.id} className={indicatorRowClass(row)}>
+                      <td>
+                        <button
+                          type="button"
+                          className="yds-cc__linkish"
+                          onClick={() => onSelectIndicator(row.id)}
+                        >
+                          {row.label}
+                        </button>
+                      </td>
+                      <td>{row.licenseRestricted ? "비공개" : fmt(row.valueDisplay)}</td>
+                      <td className={deltaClass(row.valueDelta ?? row.delta)}>
+                        {row.licenseRestricted ? "—" : fmt(row.valueDelta ?? row.delta)}
+                      </td>
+                      <td>
+                        {row.licenseRestricted
+                          ? "—"
+                          : row.observationDate || row.asOf || "—"}
+                      </td>
+                      <td>
+                        {row.licenseRestricted ? (
+                          <span className="yds-cc__pill yds-cc__pill--license_restricted">제한</span>
+                        ) : (
+                          <span className={`yds-cc__pill yds-cc__pill--${qualityTone(freshness)}`}>
+                            {freshness || "—"}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {row.licenseRestricted ? (
+                          <span className="yds-cc__pill yds-cc__pill--license_restricted">비공개</span>
+                        ) : level ? (
+                          <span className={`yds-cc__pill yds-cc__pill--risk-${level.tone}`}>
+                            {level.label}
+                          </span>
+                        ) : (
+                          <span className="yds-cc__pill">{row.statusLabel || "—"}</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         </div>
       </section>
 
+      <DataCompletenessPanel model={model} />
+
       <section className="yds-cc__bottom" aria-label="국면 가이드와 체크리스트">
         <div className="yds-cc__guide">
-          <h2>신용 사이클 국면 가이드</h2>
-          <p className="yds-cc__hint">가설 프레임 · 확정 경고 단계 아님 · 현재 강조는 참고용</p>
-          <div className="yds-cc__guide-grid">
-            {REGIME_GUIDE.map((g) => (
-              <article
-                key={g.id}
-                className={`yds-cc__guide-item${model.regime?.id === g.id ? " is-current" : ""}`}
-              >
-                <h3>{g.title}</h3>
-                <p>{g.meaning}</p>
-                <p className="yds-cc__hint">{g.investorCheck}</p>
-              </article>
+          <h2>신용 사이클 단계 가이드</h2>
+          <ol className="yds-cc__chevrons">
+            {diagramSteps.map((step) => (
+              <li key={step.id} className={`is-${step.tone}${step.active ? " is-active" : ""}`}>
+                <strong>
+                  {step.label} <em>({step.en})</em>
+                </strong>
+                <span>{step.blurb}</span>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
+
         <div className="yds-cc__checklist">
-          <h2>관찰 체크리스트</h2>
-          <p className="yds-cc__hint">
-            사용자 저장 아님 · 연구 점수 기반 표시 · 확정 경고·매매 신호 아님
-          </p>
-          <ul>
-            {(model.checklist || []).map((item) => (
+          <h2>
+            체크리스트 <span>| 신용 경색 사전 감지 TOP 6</span>
+          </h2>
+          <p className="yds-cc__hint">보조 관찰 · 저장/자동 경고 없음 · 확정 신호 아님</p>
+          <ul className="yds-cc__checklist-grid" aria-label="모니터링 상태">
+            {(model.checklist || []).slice(0, 6).map((item) => (
               <li key={item.id} className={`yds-cc__check yds-cc__check--${item.state?.toLowerCase()}`}>
-                <span className="yds-cc__check-box" aria-hidden="true" />
+                <span
+                  className="yds-cc__check-box"
+                  aria-hidden="true"
+                  title="모니터링 상태 표시 · 사용자 체크 아님"
+                />
                 <span>
                   <strong>{item.label}</strong>
                   <em>{item.stateLabel}</em>
@@ -435,13 +744,10 @@ function Overview({ model, chartData, onSelectIndicator }) {
       </section>
 
       <footer className="yds-cc__foot">
-        <ul>
-          {(model.disclaimers || []).map((d) => (
-            <li key={d}>{d}</li>
-          ))}
-        </ul>
         <p className="yds-cc__hint">
-          경고 정책: {model.warningPolicy?.evidence} · {model.warningPolicy?.note}
+          CCI·국면은 매수 신호가 아닙니다 · Panic과 합산하지 않습니다 · Coverage{" "}
+          {fmt(model.coveragePct, "%")}
+          {staleRows.length ? ` · STALE: ${staleRows.map((r) => r.label).join(", ")}` : ""}
         </p>
       </footer>
     </>
@@ -463,24 +769,38 @@ function IndicatorDetail({ model, selectedId, onSelect }) {
       value: p.value,
     }))
   }, [row])
-  const isStale = String(row?.quality).toUpperCase() === "STALE"
+  const freshness = String(row?.freshnessStatus || row?.quality || "").toUpperCase()
+  const isStale = freshness === "STALE"
+  const isDelayed = freshness === "DELAYED"
+  const isMissing = freshness === "MISSING" || freshness === "INVALID"
 
   return (
     <section className="yds-cc__detail">
       <div className="yds-cc__detail-nav">
-        {model.indicators.map((i) => (
-          <button
-            key={i.id}
-            type="button"
-            className={`yds-cc__chip${i.id === row.id ? " is-active" : ""}${
-              String(i.quality).toUpperCase() === "STALE" ? " yds-cc__chip--stale" : ""
-            }`}
-            onClick={() => onSelect(i.id)}
-          >
-            {i.label}
-            {String(i.quality).toUpperCase() === "STALE" ? " · STALE" : ""}
-          </button>
-        ))}
+        {model.indicators.map((i) => {
+          const q = String(i.freshnessStatus || i.quality || "").toUpperCase()
+          const tone =
+            q === "STALE"
+              ? " yds-cc__chip--stale"
+              : q === "DELAYED"
+                ? " yds-cc__chip--delayed"
+                : q === "MISSING" || q === "INVALID"
+                  ? " yds-cc__chip--missing"
+                  : ""
+          const tag =
+            q === "STALE" || q === "DELAYED" || q === "MISSING" ? ` · ${q}` : ""
+          return (
+            <button
+              key={i.id}
+              type="button"
+              className={`yds-cc__chip${i.id === row.id ? " is-active" : ""}${tone}`}
+              onClick={() => onSelect(i.id)}
+            >
+              {i.label}
+              {tag}
+            </button>
+          )
+        })}
       </div>
       <article className="yds-cc__detail-panel">
         <h2>{row.label}</h2>
@@ -490,6 +810,16 @@ function IndicatorDetail({ model, selectedId, onSelect }) {
           <p className="yds-cc__stale-callout" role="status">
             이 지표는 STALE 상태입니다. 최신 시장 상태를 대표한다고 단정하지 마세요. 관측일·갱신
             지연을 함께 확인하세요.
+          </p>
+        )}
+        {isDelayed && (
+          <p className="yds-cc__stale-callout" role="status">
+            이 지표는 DELAYED(발표 지연) 상태입니다. 원천 미발표와 YDS 수집 실패를 구분하세요.
+          </p>
+        )}
+        {isMissing && (
+          <p className="yds-cc__stale-callout" role="status">
+            이 지표는 MISSING 상태입니다. 제품용 CCI 기여에 사용되지 않거나 관측이 없습니다.
           </p>
         )}
         <ul className="yds-cc__kv yds-cc__kv--grid">
@@ -509,6 +839,24 @@ function IndicatorDetail({ model, selectedId, onSelect }) {
             <span>관측일</span>
             <strong>{row.observationDate || row.asOf || "—"}</strong>
           </li>
+          {row.releaseDate ? (
+            <li>
+              <span>발표일</span>
+              <strong>{row.releaseDate}</strong>
+            </li>
+          ) : null}
+          {row.retrievedAt ? (
+            <li>
+              <span>수집 시각</span>
+              <strong>{String(row.retrievedAt).slice(0, 19)}</strong>
+            </li>
+          ) : null}
+          {row.freshnessReason ? (
+            <li>
+              <span>품질 사유</span>
+              <strong>{row.freshnessReason}</strong>
+            </li>
+          ) : null}
           <li>
             <span>CCI 기여</span>
             <strong>{row.contribution == null ? "—" : row.contribution}</strong>

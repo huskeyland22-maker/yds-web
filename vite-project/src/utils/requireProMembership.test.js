@@ -98,6 +98,8 @@ describe("requireProMembership", () => {
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.audience).toBe("operator")
+      expect(result.composedPlan).toBe("internal")
+      expect(result.detailAccess).toBe(true)
       expect(result.membership.plan).toBe("free")
     }
   })
@@ -117,6 +119,9 @@ describe("requireProMembership", () => {
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.uid).toBe("uid-pro")
+      expect(result.audience).toBe("member")
+      expect(result.composedPlan).toBe("pro")
+      expect(result.detailAccess).toBe(true)
       expect(result.membership.plan).toBe("pro")
       expect(result.membership.reason).toBe("plan_pro")
     }

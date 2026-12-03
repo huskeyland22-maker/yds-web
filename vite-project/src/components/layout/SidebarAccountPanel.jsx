@@ -1,5 +1,8 @@
 import { LogIn } from "lucide-react"
-import { membershipVerifyDisplayModel } from "../../content/ydsMembership.js"
+import {
+  membershipAccountAccessCaption,
+  membershipVerifyDisplayModel,
+} from "../../content/ydsMembership.js"
 import { useMembership } from "../../context/MembershipContext.jsx"
 
 /**
@@ -33,13 +36,18 @@ export default function SidebarAccountPanel({
   })
 
   const planChip =
-    model.phase === "ready" && (model.planLabel === "PRO" || model.planLabel === "FREE")
+    model.phase === "ready" &&
+    (model.planLabel === "INTERNAL" || model.planLabel === "PRO" || model.planLabel === "FREE")
       ? model.planLabel
-      : membership.status === "pro"
-        ? "PRO"
-        : membership.status === "free"
-          ? "FREE"
-          : null
+      : membership.status === "internal"
+        ? "INTERNAL"
+        : membership.status === "pro"
+          ? "PRO"
+          : membership.status === "free"
+            ? "FREE"
+            : null
+
+  const accessCaption = user ? membershipAccountAccessCaption(membership.status) : null
 
   const run = (fn) => {
     onNavigate?.()
@@ -65,6 +73,11 @@ export default function SidebarAccountPanel({
             <p className="yds-sidebar-account__name">
               {user ? user.displayName || user.email || "로그인 유저" : "게스트"}
             </p>
+            {accessCaption ? (
+              <p className="yds-sidebar-account__caption" data-testid="sidebar-account-caption">
+                {accessCaption}
+              </p>
+            ) : null}
             <div className="yds-sidebar-account__badges">
               {model.showOperatorBadge ? (
                 <span
@@ -75,7 +88,14 @@ export default function SidebarAccountPanel({
                 </span>
               ) : null}
               {planChip ? (
-                <span className="yds-sidebar-account__plan" data-testid="sidebar-account-plan">
+                <span
+                  className={
+                    planChip === "INTERNAL"
+                      ? "yds-sidebar-account__plan yds-sidebar-account__plan--internal"
+                      : "yds-sidebar-account__plan"
+                  }
+                  data-testid="sidebar-account-plan"
+                >
                   {planChip}
                 </span>
               ) : null}

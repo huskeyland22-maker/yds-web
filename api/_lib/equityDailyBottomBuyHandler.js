@@ -151,7 +151,8 @@ export async function handleEquityDailyBottomBuy(req, res, deps = {}) {
       res.status(result.status).json({
         ...fullPayload,
         access: "full",
-        audience: gate.audience === "operator" ? "operator" : "pro",
+        // Mirror requireProMembership audience: operator | member (not legacy "pro").
+        audience: gate.audience === "operator" ? "operator" : "member",
       })
       return
     }

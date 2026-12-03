@@ -14,7 +14,12 @@ import {
 import { loadIntegratedCreditAnalysis } from "../../credit-cycle/integratedCreditAnalysisAdapter.js"
 import { buildCreditCycleOverviewFromIntegrated } from "../../credit-cycle/creditCycleOverviewAdapter.js"
 import { HISTORY_COMPARE_COPY, STRATEGY_FRAMES } from "../../credit-cycle/creditCycleContent.js"
+import {
+  CORE_ROLE_LINE,
+  coreDataTrustChip,
+} from "../../credit-cycle/creditCycleInvestorCopy.js"
 import YdsPositionGauge from "../home/YdsPositionGauge.jsx"
+import YdsCreditCycleWave from "./YdsCreditCycleWave.jsx"
 import "../../styles/yds-credit-cycle-overview.css"
 
 export default function CreditCycleOverviewBoard() {
@@ -57,7 +62,7 @@ export default function CreditCycleOverviewBoard() {
   }
 
   return (
-    <div className="yds-cco" data-section="credit-cycle-overview-board">
+    <div className="yds-cco yds-cco--analytics-v229" data-section="credit-cycle-overview-board">
       <header className="yds-cco__header">
         <div className="yds-cco__header-main">
           <span className="yds-cco__shield" aria-hidden>
@@ -67,39 +72,21 @@ export default function CreditCycleOverviewBoard() {
             <h1 className="yds-cco__title">
               신용 사이클 <span className="yds-cco__title-en">Credit Cycle</span>
             </h1>
-            <p className="yds-cco__sub">
-              신용 경색을 미리 감지하는 금융시장 신용 위험 모니터링
+            <p className="yds-cco__sub">{CORE_ROLE_LINE}</p>
+            <p className="yds-cco__role-note">
+              단기 시장 공포(Panic)와 합산하지 않습니다 · 중장기 구조적 신용 위험
             </p>
           </div>
         </div>
         <div className="yds-cco__meta">
-          <p className="yds-cco__stamp">
-            CORE 관측: <strong>{view.dateSplit?.core_observation || view.asOf || "—"}</strong>
-            {view.dateSplit?.core_retrieval ? (
-              <>
-                {" "}
-                · 수집 <strong>{view.dateSplit.core_retrieval}</strong>
-              </>
-            ) : null}
-          </p>
-          <p className="yds-cco__stamp">
-            SOFR: <strong>{view.dateSplit?.sofr_observation || "—"}</strong>
-            {" · "}
-            ON RRP: <strong>{view.dateSplit?.on_rrp_observation || "—"}</strong>
-            <em> (날짜 분리 · 단일 최신 주장 없음)</em>
-          </p>
-          <span className="yds-cco__badge">{view.feedBadge}</span>
-          {view.pitLabel ? <span className="yds-cco__badge">{view.pitLabel}</span> : null}
+          <CoreTrustStamp view={view} compact />
+          <span className="yds-cco__badge">{view.feedBadge || "CORE"}</span>
         </div>
       </header>
 
-      {view.stagingNote ? (
-        <aside className="yds-cco__banner" role="status">
-          {view.stagingNote}
-        </aside>
-      ) : null}
+      <YdsCreditCycleWave overviewView={view} />
 
-      <nav className="yds-cco__tabs" aria-label="신용 사이클 섹션">
+      <nav className="yds-cco__tabs yds-cco__tabs--after-analytics" aria-label="신용 사이클 섹션">
         {view.tabs.map((t) => (
           <button
             key={t.id}
@@ -134,30 +121,67 @@ export default function CreditCycleOverviewBoard() {
   )
 }
 
+function CoreTrustStamp({ view, compact = false }) {
+  const trust = coreDataTrustChip(view.asOfIntegrity)
+  return (
+    <div className="yds-cco__trust-block">
+      {!compact ? (
+        <p className="yds-cco__stamp">
+          관측{" "}
+          <strong>{view.dateSplit?.core_observation || view.asOf || "—"}</strong>
+          {view.dateSplit?.core_retrieval ? (
+            <>
+              {" "}
+              · 수집 <strong>{view.dateSplit.core_retrieval}</strong>
+            </>
+          ) : (
+            <> · 수집 <strong>—</strong></>
+          )}
+          {view.statusLabel ? (
+            <>
+              {" "}
+              · <em>{view.statusLabel}</em>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      <p
+        className={`yds-cco__trust-chip is-${trust.tone}`}
+        title={trust.hint}
+        data-freshness={trust.code}
+      >
+        {compact ? trust.label : `데이터 상태 · ${trust.label}`}
+      </p>
+    </div>
+  )
+}
+
 function OverviewZones({ view, onSelectIndicator }) {
+  const trust = coreDataTrustChip(view.asOfIntegrity)
   return (
     <>
       <section className="yds-cco__hero" aria-label="핵심 대시보드">
         <article className="yds-cco__card">
-          <h2>신용 사이클 위험 지수</h2>
+          <h2>CORE 신용위험 지수</h2>
           <div className="yds-cco__gauge-wrap">
             <YdsPositionGauge model={view.gauge} title="" size="panel" />
           </div>
           <p className="yds-cco__note">
-            주엔진 CORE R_core · λ=0(유동성 미합산) · CCI와 합산하지 않음 · Panic 제외 ·{" "}
-            {view.pitLabel || "—"}
-            {view.statusLabel ? ` · ${view.statusLabel}` : ""}
+            {view.gauge?.score == null
+              ? "CORE 점수 대기 · 임의 대체 없음 · 매매 신호 아님"
+              : `CORE 점수 ${view.gauge.score}/100 · ${view.statusLabel || "참고 지표"}`}
+          </p>
+          <p className="yds-cco__note yds-cco__note--warn">{view.scoreDisclaimer}</p>
+          <p className={`yds-cco__trust-chip is-${trust.tone}`} title={trust.hint}>
+            {trust.label}
           </p>
         </article>
 
         <article className="yds-cco__card">
-          <h2>신용 사이클 국면</h2>
+          <h2>현재 신용 사이클 상황</h2>
           <p className={`yds-cco__regime-line is-${view.regime.tone}`}>
             <span className="yds-cco__dot" aria-hidden />
-            <strong>
-              {view.regime.labelKo}
-              {view.regime.id ? ` (${view.regime.id === "Expansion" ? "Expanding" : view.regime.id})` : ""}
-            </strong>
+            <strong>{view.regime.labelKo}</strong>
           </p>
           <p className="yds-cco__regime-body">{view.regime.meaning}</p>
           {view.regime.investorCheck ? (
@@ -165,18 +189,32 @@ function OverviewZones({ view, onSelectIndicator }) {
           ) : null}
           <dl className="yds-cco__kv">
             <div>
-              <dt>Coverage</dt>
-              <dd>{fmtPct(view.coveragePct)}</dd>
+              <dt>관측 기준일</dt>
+              <dd>{view.dateSplit?.core_observation || view.asOf || "—"}</dd>
             </div>
             <div>
-              <dt>PIT</dt>
-              <dd>{view.pitLabel || "—"}</dd>
+              <dt>수집일</dt>
+              <dd>{view.dateSplit?.core_retrieval || "—"}</dd>
             </div>
             <div>
-              <dt>상태</dt>
-              <dd>{view.statusLabel || "—"}</dd>
+              <dt>데이터 상태</dt>
+              <dd>
+                {[
+                  trust.label,
+                  view.statusLabel,
+                  view.asOfIntegrity?.flags?.non_strict_pit ? "NON_STRICT_PIT" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>영역 확보</dt>
+              <dd>{view.coverageLabel || fmtPct(view.coveragePct)}</dd>
             </div>
           </dl>
+          <p className="yds-cco__hint">{trust.hint}</p>
+          <p className="yds-cco__hint">{view.coverageNote}</p>
         </article>
 
         <article className="yds-cco__card">
@@ -205,52 +243,73 @@ function OverviewZones({ view, onSelectIndicator }) {
         </article>
       </section>
 
-      <section className="yds-cco__mid" aria-label="추세와 지표">
-        <article className="yds-cco__card">
-          <h2>신용 위험 주요 지표 추이</h2>
-          <ul className="yds-cco__legend" aria-label="범례">
-            {view.chartLegend.map((item) => (
-              <li key={item.id} className={`is-${item.id}`}>
-                {item.label}
-                {item.state === "license"
-                  ? " · 비공개"
-                  : item.id === "hy" && item.state === "unwired"
-                    ? " · 표 요약"
-                    : item.state === "unwired"
-                      ? " · 미연결"
-                      : item.state === "connected"
-                        ? " · 연결"
-                        : " · 없음"}
-              </li>
-            ))}
-          </ul>
-          <CciChart
-            points={view.chartPoints}
-            yDomain={view.engine === "CORE_PRIMARY" ? ["auto", "auto"] : [0, 100]}
-            seriesName={view.engine === "CORE_PRIMARY" ? "SOFR %" : "CCI"}
-          />
+      <section className="yds-cco__mid yds-cco__mid--series" aria-label="추세와 지표">
+        <div className="yds-cco__series-stack">
+          <article className="yds-cco__card yds-cco__series-card">
+            <header className="yds-cco__series-head">
+              <div>
+                <p className="yds-cco__series-kicker">Funding · Liquidity</p>
+                <h2>SOFR 단기 자금시장</h2>
+              </div>
+              <ul className="yds-cco__legend yds-cco__legend--inline" aria-label="SOFR 범례">
+                <li className="is-sofr">SOFR (%)</li>
+              </ul>
+            </header>
+            <p className="yds-cco__series-desc">
+              단기 무위험 금리 관측 · 신용위험 점수와 합산하지 않음 · into_r_core=false
+            </p>
+            <CciChart
+              points={view.chartPoints}
+              yDomain={view.engine === "CORE_PRIMARY" ? ["auto", "auto"] : [0, 100]}
+              seriesName="SOFR %"
+              unitLabel="%"
+              accent="sofr"
+              height={210}
+              periodHint={seriesPeriodHint(view.chartPoints)}
+              asOfHint={view.dateSplit?.sofr_observation || null}
+            />
+          </article>
+
           {view.coreHistoryPoints?.length >= 2 ? (
-            <>
-              <p className="yds-cco__hint" style={{ marginTop: "0.75rem" }}>
-                CORE R_core 이력 (점수 0–100 · SOFR와 축 분리)
-                {view.historyMeta?.comparability_warning
-                  ? ` · ${view.historyMeta.comparability_warning}`
+            <article className="yds-cco__card yds-cco__series-card">
+              <header className="yds-cco__series-head">
+                <div>
+                  <p className="yds-cco__series-kicker">CORE · Research series</p>
+                  <h2>CORE 신용위험 점수 이력</h2>
+                </div>
+                <ul className="yds-cco__legend yds-cco__legend--inline" aria-label="CORE 범례">
+                  <li className="is-core_hist">R_core (참고)</li>
+                </ul>
+              </header>
+              <p className="yds-cco__series-desc">
+                연구 패널 기반 과거 관측 · 미보정 참고 · 검증된 역사 점수로 해석하지 않음
+                {view.historyMeta?.tip_as_of
+                  ? ` · 최신 ${view.historyMeta.tip_as_of}=${view.historyMeta.tip_r_core}`
                   : ""}
               </p>
               <CciChart
                 points={view.coreHistoryPoints}
                 yDomain={[0, 100]}
                 seriesName="R_core"
+                unitLabel="0–100"
+                accent="core"
+                height={210}
+                periodHint={seriesPeriodHint(view.coreHistoryPoints)}
+                asOfHint={view.historyMeta?.tip_as_of || view.asOf || null}
               />
-            </>
+            </article>
           ) : null}
-          {view.chartUnitNote ? <p className="yds-cco__chart-unit">{view.chartUnitNote}</p> : null}
-        </article>
+        </div>
 
-        <article className="yds-cco__card">
-          <h2>핵심 지표 현황</h2>
+        <article className="yds-cco__card yds-cco__table-card">
+          <header className="yds-cco__series-head">
+            <div>
+              <p className="yds-cco__series-kicker">Snapshot</p>
+              <h2>핵심 지표 현황</h2>
+            </div>
+          </header>
           <div className="yds-cco__table-wrap">
-            <table className="yds-cco__table">
+            <table className="yds-cco__table yds-cco__table--dense">
               <thead>
                 <tr>
                   <th>지표</th>
@@ -263,7 +322,7 @@ function OverviewZones({ view, onSelectIndicator }) {
                 {view.tableRows.map((row) => (
                   <tr key={row.id}>
                     <td>{row.label}</td>
-                    <td>{row.value}</td>
+                    <td className="yds-cco__num">{row.value}</td>
                     <td className={row.deltaTone ? `is-${row.deltaTone}` : undefined}>
                       {row.delta}
                     </td>
@@ -277,12 +336,43 @@ function OverviewZones({ view, onSelectIndicator }) {
               </tbody>
             </table>
           </div>
+          <dl className="yds-cco__table-meta" aria-label="표 메타">
+            <div>
+              <dt>CORE 관측</dt>
+              <dd>{view.dateSplit?.core_observation || view.asOf || "—"}</dd>
+            </div>
+            <div>
+              <dt>수집</dt>
+              <dd>{view.dateSplit?.core_retrieval || "—"}</dd>
+            </div>
+            <div>
+              <dt>SOFR 관측</dt>
+              <dd>{view.dateSplit?.sofr_observation || "—"}</dd>
+            </div>
+            <div>
+              <dt>품질</dt>
+              <dd>
+                {[
+                  view.asOfIntegrity?.flags?.non_strict_pit ? "NON_STRICT_PIT" : null,
+                  view.statusLabel || null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+            </div>
+          </dl>
+          <p className="yds-cco__hint">
+            DS/DQ/DR은 CORE 참고 점수 · SOFR/ON RRP는 유동성 참고(합산 없음)
+          </p>
         </article>
       </section>
 
       <section className="yds-cco__bottom" aria-label="국면 가이드와 체크리스트">
         <article className="yds-cco__card">
           <h2>신용 사이클 단계 가이드</h2>
+          <p className="yds-cco__hint">
+            개념 안내용 단계입니다. 현재 단계가 확정된 것으로 해석하지 마세요.
+          </p>
           <ol className="yds-cco__chevrons">
             {view.diagramSteps.map((step) => (
               <li
@@ -303,6 +393,7 @@ function OverviewZones({ view, onSelectIndicator }) {
             체크리스트 <em>| 신용 경색 사전 감지 TOP 6</em>
           </h2>
           <p className="yds-cco__hint">보조 관찰 · 저장/자동 경고 없음 · 확정 신호 아님</p>
+          <p className="yds-cco__hint">{view.checklistGuide}</p>
           <ul className="yds-cco__checks">
             {view.checklist.map((item) => (
               <li
@@ -312,6 +403,7 @@ function OverviewZones({ view, onSelectIndicator }) {
                 <span className="yds-cco__check-box" aria-hidden />
                 <span>
                   <strong>{item.label}</strong>
+                  <small>{item.uiGroupLabel}</small>
                   <em>{item.stateLabel}</em>
                 </span>
               </li>
@@ -320,12 +412,195 @@ function OverviewZones({ view, onSelectIndicator }) {
         </article>
       </section>
 
+      <IntegrationReadinessSection readiness={view.integrationReadiness} />
+
+      <GovReferenceSection gov={view.govReference} />
+
       <footer className="yds-cco__foot">
         <p className="yds-cco__hint">
-          실제 엔진 데이터만 표시 · 이미지 예시 수치 복사 없음 · HY/BBB는 사이클 영역만 · Panic 제외
+          실제 엔진 데이터만 표시 · 이미지 예시 수치 복사 없음 · HY/BBB는 사이클 영역만 · Panic 제외 · 미보정 연구 점수를 공식 투자 신호로 사용하지 않음 · FDIC/Treasury/SEC는 R_core 미합산 참고 레이어
         </p>
       </footer>
     </>
+  )
+}
+
+
+function IntegrationReadinessSection({ readiness }) {
+  const r = readiness || { ready: false }
+  const tip = r.tip || {}
+  const readyFlags = r.readiness || {}
+  const gates = Array.isArray(r.gates) ? r.gates : []
+  const catalog = r.catalog?.domain_role_summary || null
+  return (
+    <section className="yds-cco__integ" aria-label="CORE 데이터 통합 및 보정 준비도">
+      <article className="yds-cco__card">
+        <h2>CORE 데이터 통합 · 보정 준비도</h2>
+        <p className="yds-cco__hint">
+          Board만 Equal Domain 입력 · FDIC/Treasury/SEC/유동성은 참고 · 산식·점수는 이 패널에서
+          변경하지 않습니다.
+        </p>
+        {!r.ready ? (
+          <p className="yds-cco__note yds-cco__note--warn">준비도 미산출</p>
+        ) : (
+          <>
+            <p className={`yds-cco__regime-line is-${readyFlags.product_score_promotion ? "green" : readyFlags.calibration_research ? "yellow" : "muted"}`}>
+              <strong>{r.verdict}</strong> · {r.verdict_ko}
+            </p>
+            <dl className="yds-cco__kv">
+              <div>
+                <dt>CORE tip (고정)</dt>
+                <dd>
+                  DS {tip.DS ?? "—"} · DQ {tip.DQ ?? "—"} · DR {tip.DR ?? "—"} · R_core{" "}
+                  {tip.R_core ?? "—"} · {tip.calibration_status || "NOT_CALIBRATED"}
+                </dd>
+              </div>
+              <div>
+                <dt>계산 입력</dt>
+                <dd>{readyFlags.core_calc_inputs ? "READY (Board CORE 8)" : "미충족"}</dd>
+              </div>
+              <div>
+                <dt>보정 연구 시작</dt>
+                <dd>{readyFlags.calibration_research ? "READY" : "미충족"}</dd>
+              </div>
+              <div>
+                <dt>공식 제품 승격</dt>
+                <dd>{readyFlags.product_score_promotion ? "READY" : "NOT READY"}</dd>
+              </div>
+              <div>
+                <dt>역사 시계열</dt>
+                <dd>
+                  R_core {r.history?.r_core_n ?? "—"}점 · {r.history?.first || "—"} →{" "}
+                  {r.history?.tip || "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>참고 레이어</dt>
+                <dd>
+                  FDIC {r.reference_layers?.fdic ? "OK" : "—"} · Treasury{" "}
+                  {r.reference_layers?.treasury ? "OK" : "—"} · SEC{" "}
+                  {r.reference_layers?.sec ? "OK" : "—"} · into_r_core=
+                  {String(r.reference_layers?.into_r_core ?? false)}
+                </dd>
+              </div>
+            </dl>
+            {catalog ? (
+              <div className="yds-cco__table-wrap">
+                <table className="yds-cco__table">
+                  <thead>
+                    <tr>
+                      <th>영역</th>
+                      <th>CORE 계산</th>
+                      <th>참고</th>
+                      <th>보류</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {["DS", "DQ", "DR"].map((dom) => (
+                      <tr key={dom}>
+                        <td>{dom}</td>
+                        <td>{(catalog[dom]?.core_calc || []).join(", ") || "—"}</td>
+                        <td>{(catalog[dom]?.reference || []).join(", ") || "—"}</td>
+                        <td>{(catalog[dom]?.deferred || []).join(", ") || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            <ul className="yds-cco__checks">
+              {gates.map((g) => (
+                <li
+                  key={g.id}
+                  className={`yds-cco__check yds-cco__check--${g.ok ? "clear" : "watch"}`}
+                >
+                  <span className="yds-cco__check-box" aria-hidden />
+                  <span>
+                    <strong>
+                      {g.ok ? "OK" : "GATE"} · {g.id}
+                    </strong>
+                    <em>{g.detail}</em>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {(r.missing_for_product_promotion || []).length ? (
+              <p className="yds-cco__hint">
+                제품 승격 미충족:{" "}
+                {(r.missing_for_product_promotion || []).map((m) => m.id).join(", ")}
+              </p>
+            ) : null}
+          </>
+        )}
+      </article>
+    </section>
+  )
+}
+
+function GovReferenceSection({ gov }) {
+  const g = gov || { ready: false, rows: [], connected: {} }
+  const rows = Array.isArray(g.rows) ? g.rows : []
+  const conn = g.connected || {}
+  return (
+    <section className="yds-cco__govref" aria-label="정부 공개 참고 데이터">
+      <article className="yds-cco__card">
+        <h2>정부 공개 참고 데이터 · FDIC / Treasury / SEC</h2>
+        <p className="yds-cco__hint">
+          Board CORE(DS/DQ/DR)와 별도 참고 레이어입니다. R_core·Equal Domain 점수에 합산하지 않습니다.
+          실제 관측값만 표시하며 새 위험 점수를 만들지 않습니다.
+        </p>
+        <p className="yds-cco__hint">
+          연결: FDIC {conn.fdic ? "OK" : "미확정"} · Treasury {conn.treasury ? "OK" : "미확정"} · SEC{" "}
+          {conn.sec ? "OK" : "미확정"} · into_r_core=false · NON_STRICT_PIT · NOT_CALIBRATED
+        </p>
+        {!g.ready || !rows.length ? (
+          <p className="yds-cco__note yds-cco__note--warn">참고 데이터 미연결 또는 미확정</p>
+        ) : (
+          <div className="yds-cco__table-wrap">
+            <table className="yds-cco__table">
+              <thead>
+                <tr>
+                  <th>지표</th>
+                  <th>실제 관측값</th>
+                  <th>위험 점수</th>
+                  <th>관측일</th>
+                  <th>발표일</th>
+                  <th>출처·품질·권리</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.label}</strong>
+                      <div className="yds-cco__hint">
+                        {row.provider}
+                        {row.domainRole ? ` · ${row.domainRole}` : ""}
+                      </div>
+                    </td>
+                    <td>{row.valueDisplay ?? "미확정"}</td>
+                    <td>—</td>
+                    <td>{row.observationDate || "—"}</td>
+                    <td>{row.publicationDate || "—"}</td>
+                    <td>
+                      {[row.qualityStatus, row.calibrationStatus, row.rightsStatus]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      <div className="yds-cco__hint">{row.source || ""}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {(g.notes || []).slice(0, 3).map((n) => (
+          <p key={n} className="yds-cco__hint">
+            {n}
+          </p>
+        ))}
+      </article>
+    </section>
   )
 }
 
@@ -371,14 +646,56 @@ function IndicatorsTab({ view, selectedId, onSelect }) {
               </div>
               <div>
                 <dt>영역</dt>
-                <dd>{row.domain || "—"}</dd>
+                <dd>
+                  {row.domain === "DS"
+                    ? "신용 공급"
+                    : row.domain === "DQ"
+                      ? "대출 규모"
+                      : row.domain === "DR"
+                        ? "실제 부실"
+                        : row.domain === "LIQ"
+                          ? "유동성"
+                          : row.domain || "—"}
+                </dd>
               </div>
               <div>
-                <dt>현재값/점수</dt>
-                <dd>{row.licenseRestricted ? "비공개" : row.valueDisplay ?? "—"}</dd>
+                <dt>실제 관측값</dt>
+                <dd>
+                  {row.licenseRestricted
+                    ? "비공개"
+                    : row.valueKind === "BOARD_OBSERVATION" || row.observationValue != null
+                      ? row.valueDisplay ?? "—"
+                      : row.domain === "LIQ"
+                        ? row.valueDisplay ?? "—"
+                        : "미확보"}
+                </dd>
               </div>
               <div>
-                <dt>관측일</dt>
+                <dt>위험 점수(참고)</dt>
+                <dd>
+                  {row.licenseRestricted
+                    ? "—"
+                    : row.riskScore != null
+                      ? `${row.riskScore} · NOT_CALIBRATED`
+                      : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>이전 위험점수</dt>
+                <dd>
+                  {row.licenseRestricted
+                    ? "—"
+                    : row.previousValue != null
+                      ? `${row.previousValue}${row.previousAsOf ? ` (${row.previousAsOf})` : ""}`
+                      : "비교 보류"}
+                </dd>
+              </div>
+              <div>
+                <dt>변화 방향</dt>
+                <dd>{row.changeLabel || "—"}</dd>
+              </div>
+              <div>
+                <dt>관측 기준일</dt>
                 <dd>{row.licenseRestricted ? "—" : row.observationDate || row.asOf || "—"}</dd>
               </div>
               <div>
@@ -386,32 +703,37 @@ function IndicatorsTab({ view, selectedId, onSelect }) {
                 <dd>{row.licenseRestricted ? "—" : row.retrievalDate || "—"}</dd>
               </div>
               <div>
-                <dt>발표일</dt>
-                <dd>{row.licenseRestricted ? "—" : row.releaseDate || "미확인"}</dd>
-              </div>
-              <div>
                 <dt>출처</dt>
                 <dd>{row.source || "—"}</dd>
               </div>
               <div>
-                <dt>품질·신선도</dt>
+                <dt>품질·권리</dt>
                 <dd>
                   {row.licenseRestricted
                     ? "제한"
-                    : [row.quality, row.freshnessStatus].filter(Boolean).join(" · ") || "—"}
+                    : [
+                        row.qualityStatus || row.quality,
+                        row.calibrationStatus,
+                        row.freshnessStatus,
+                        row.rightsStatus,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "—"}
                 </dd>
-              </div>
-              <div>
-                <dt>권리</dt>
-                <dd>{row.rightsStatus || "—"}</dd>
               </div>
               <div>
                 <dt>상태</dt>
                 <dd>{row.statusLabel || "—"}</dd>
               </div>
             </dl>
+            {row.easyExplain ? (
+              <p className="yds-cco__hint">쉬운 설명: {row.easyExplain}</p>
+            ) : null}
             {row.interpretation ? (
-              <p className="yds-cco__hint">해석: {row.interpretation}</p>
+              <p className="yds-cco__hint">투자 관점: {row.interpretation}</p>
+            ) : null}
+            {row.changeDetail ? (
+              <p className="yds-cco__hint">변화: {row.changeDetail}</p>
             ) : null}
             {Array.isArray(row.limits) && row.limits.length ? (
               <p className="yds-cco__hint">한계: {row.limits.join(" · ")}</p>
@@ -442,13 +764,19 @@ function HistoryTab({ view }) {
           {HISTORY_COMPARE_COPY?.intro ||
             "확보된 이력 구간만 표시합니다. 데이터가 없으면 임의 에피소드를 만들지 않습니다."}
         </p>
-        {view.historyMeta?.comparability_warning ? (
-          <p className="yds-cco__hint">{view.historyMeta.comparability_warning}</p>
-        ) : null}
+        <p className="yds-cco__hint">
+          연구 패널 기반 과거 관측 시계열입니다. 검증된 역사적 신용위험 점수로 해석하지 마세요.
+        </p>
+        <p className="yds-cco__hint">
+          과거 점수는 현재와 산출 조건이 다를 수 있어 직접 비교에 주의가 필요합니다. WINDOW/GRADE는
+          미보정 참고값입니다.
+        </p>
         {view.historyMeta ? (
           <p className="yds-cco__hint">
-            시계열 n={view.historyMeta.series_n} · R_core n={view.historyMeta.r_core_n} ·
-            부분커버={view.historyMeta.partial_n}
+            이력 구간 {view.historyMeta.series_n}점 · 점수 산출 {view.historyMeta.r_core_n}점
+            {view.historyMeta.tip_as_of
+              ? ` · 최신 ${view.historyMeta.tip_as_of}=${view.historyMeta.tip_r_core}`
+              : ""}
           </p>
         ) : null}
         {episodes.length ? (
@@ -487,14 +815,14 @@ function RiskReportTab({ view }) {
       <article className="yds-cco__card">
         <h2>리스크 리포트</h2>
         <p className="yds-cco__hint">
-          규칙 기반 인사이트 · 매수·매도 신호 아님 · Soft State 미반영 · λ=0
+          규칙 기반 요약 · 매수·매도 신호 아님 · 확정 국면 단정 없음
         </p>
         {insight ? (
           <ul className="yds-cco__summary">
             <li className="is-neutral">
               <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
                 <span className="mark">•</span>
-                <span className="label">CORE</span>
+                <span className="label">현재 위험</span>
                 <span className="status">참고</span>
                 <span className="detail">{insight.core_level}</span>
               </div>
@@ -507,22 +835,40 @@ function RiskReportTab({ view }) {
                 <span className="detail">{insight.weakest_domain || "—"}</span>
               </div>
             </li>
-            <li className="is-neutral">
+            <li className="is-good">
               <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
-                <span className="mark">•</span>
-                <span className="label">유동성</span>
-                <span className="status">분리</span>
-                <span className="detail">{insight.liquidity}</span>
+                <span className="mark">✓</span>
+                <span className="label">완화 영역</span>
+                <span className="status">참고</span>
+                <span className="detail">{insight.easing_domain || "—"}</span>
               </div>
             </li>
             <li className="is-neutral">
               <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
                 <span className="mark">•</span>
                 <span className="label">공급·규모·부실</span>
-                <span className="status">CORE</span>
+                <span className="status">관계</span>
                 <span className="detail">
-                  {[insight.supply_quantity, insight.realized].filter(Boolean).join(" · ") || "—"}
+                  {[insight.supply_quantity, insight.realized, insight.conflict_plain]
+                    .filter(Boolean)
+                    .join(" · ") || "—"}
                 </span>
+              </div>
+            </li>
+            <li className="is-neutral">
+              <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
+                <span className="mark">•</span>
+                <span className="label">유동성</span>
+                <span className="status">별도</span>
+                <span className="detail">{insight.liquidity}</span>
+              </div>
+            </li>
+            <li className="is-neutral">
+              <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
+                <span className="mark">•</span>
+                <span className="label">다음 확인</span>
+                <span className="status">주시</span>
+                <span className="detail">{(insight.next_watch || []).join(" · ") || "—"}</span>
               </div>
             </li>
             <li className="is-good">
@@ -551,17 +897,17 @@ function RiskReportTab({ view }) {
       </article>
       {view.liquidityGuide ? (
         <article className="yds-cco__card" style={{ marginTop: "0.9rem" }}>
-          <h2>유동성 해석 가이드</h2>
-          <p className="yds-cco__hint">{view.liquidityGuide.principle}</p>
+          <h2>유동성 환경</h2>
+          <p className="yds-cco__hint">
+            단기 자금시장 참고 영역입니다. 신용위험 점수와 합산하지 않습니다.
+          </p>
           <ul className="yds-cco__summary">
             <li className="is-neutral">
               <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
                 <span className="mark">•</span>
                 <span className="label">SOFR</span>
                 <span className="status">관찰</span>
-                <span className="detail">
-                  {view.liquidityGuide.sofr?.observed} · {view.liquidityGuide.sofr?.cannot_alone}
-                </span>
+                <span className="detail">{view.liquidityGuide.sofr?.observed}</span>
               </div>
             </li>
             <li className="is-neutral">
@@ -569,27 +915,34 @@ function RiskReportTab({ view }) {
                 <span className="mark">•</span>
                 <span className="label">ON RRP</span>
                 <span className="status">관찰</span>
-                <span className="detail">
-                  {view.liquidityGuide.on_rrp?.observed} · {view.liquidityGuide.on_rrp?.cannot_alone}
-                </span>
+                <span className="detail">{view.liquidityGuide.on_rrp?.observed}</span>
               </div>
             </li>
             <li className="is-good">
               <div className="yds-cco__summary-btn" style={{ cursor: "default" }}>
                 <span className="mark">✓</span>
-                <span className="label">함께 확인</span>
-                <span className="status">다음</span>
+                <span className="label">해석 한계</span>
+                <span className="status">주의</span>
                 <span className="detail">
-                  {(view.liquidityGuide.together?.next_check || []).join(" · ")}
+                  {[
+                    view.liquidityGuide.sofr?.cannot_alone,
+                    view.liquidityGuide.on_rrp?.cannot_alone,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
               </div>
             </li>
           </ul>
+          {view.technicalNote ? (
+            <p className="yds-cco__hint">기술 상세: {view.technicalNote}</p>
+          ) : null}
         </article>
       ) : null}
 
       <article className="yds-cco__card" style={{ marginTop: "0.9rem" }}>
         <h2>사전 감지 체크리스트</h2>
+        <p className="yds-cco__hint">{view.checklistGuide}</p>
         <ul className="yds-cco__checks">
           {view.checklist.map((item) => (
             <li
@@ -599,6 +952,7 @@ function RiskReportTab({ view }) {
               <span className="yds-cco__check-box" aria-hidden />
               <span>
                 <strong>{item.label}</strong>
+                <small>{item.uiGroupLabel}</small>
                 <em>{item.stateLabel}</em>
               </span>
             </li>
@@ -631,9 +985,66 @@ function useElementWidth(minWidth = 1) {
   return [ref, width]
 }
 
-function CciChart({ points, yDomain = [0, 100], seriesName = "CCI" }) {
+const SERIES_ACCENT = {
+  sofr: { stroke: "#9f8fdb", fill: "#9f8fdb" },
+  core: { stroke: "#60a5fa", fill: "#60a5fa" },
+  default: { stroke: "#9f8fdb", fill: "#9f8fdb" },
+}
+
+function seriesPeriodHint(points) {
+  if (!Array.isArray(points) || points.length < 1) return null
+  const first = String(points[0]?.asOf || "").slice(0, 10)
+  const last = String(points[points.length - 1]?.asOf || "").slice(0, 10)
+  if (!first || !last) return null
+  return first === last ? first : `${first} → ${last}`
+}
+
+/** Sparse X ticks from real asOf values — dedupe by YYYY-MM to avoid repeated labels. */
+function buildSparseAsOfTicks(points, maxTicks = 7) {
+  if (!Array.isArray(points) || !points.length) return undefined
+  const byMonth = new Map()
+  for (const p of points) {
+    const asOf = String(p?.asOf || "")
+    if (!asOf) continue
+    const month = asOf.slice(0, 7)
+    if (!byMonth.has(month)) byMonth.set(month, asOf)
+  }
+  const months = [...byMonth.values()]
+  if (!months.length) return undefined
+  if (months.length <= maxTicks) return months
+  const picked = []
+  for (let i = 0; i < maxTicks; i += 1) {
+    const idx = Math.round((i / (maxTicks - 1)) * (months.length - 1))
+    picked.push(months[idx])
+  }
+  return [...new Set(picked)]
+}
+
+function formatAxisAsOf(v) {
+  const s = String(v || "")
+  if (s.length >= 7) return s.slice(0, 7)
+  return s
+}
+
+function CciChart({
+  points,
+  yDomain = [0, 100],
+  seriesName = "CCI",
+  unitLabel = null,
+  accent = "default",
+  height = 210,
+  periodHint = null,
+  asOfHint = null,
+}) {
   const [wrapRef, width] = useElementWidth(40)
   const data = Array.isArray(points) ? points : []
+  const palette = SERIES_ACCENT[accent] || SERIES_ACCENT.default
+  const fillId = `ydsCcoFill-${accent}`
+  const ticks = useMemo(
+    () => buildSparseAsOfTicks(data, width > 0 && width < 420 ? 4 : 7),
+    [data, width],
+  )
+
   if (!data.length) {
     return (
       <div className="yds-cco__chart-empty" role="status">
@@ -642,29 +1053,34 @@ function CciChart({ points, yDomain = [0, 100], seriesName = "CCI" }) {
       </div>
     )
   }
+
+  const chartH = Math.max(160, Number(height) || 210)
+
   return (
     <div className="yds-cco__chart" ref={wrapRef}>
       {width > 0 ? (
         <AreaChart
           width={width}
-          height={280}
+          height={chartH}
           data={data}
-          margin={{ top: 12, right: 16, left: 4, bottom: 8 }}
+          margin={{ top: 8, right: 10, left: 0, bottom: 4 }}
         >
           <defs>
-            <linearGradient id="ydsCcoCciFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#a855f7" stopOpacity={0.35} />
-              <stop offset="100%" stopColor="#a855f7" stopOpacity={0.02} />
+            <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={palette.fill} stopOpacity={0.14} />
+              <stop offset="100%" stopColor={palette.fill} stopOpacity={0.01} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke="rgba(148,163,184,0.14)" vertical={false} />
+          <CartesianGrid stroke="rgba(148,163,184,0.1)" vertical={false} />
           <XAxis
             dataKey="asOf"
-            tick={{ fill: "#94a3b8", fontSize: 11 }}
-            minTickGap={36}
-            tickFormatter={(v) => String(v).slice(0, 7)}
+            ticks={ticks}
+            tick={{ fill: "#94a3b8", fontSize: 10 }}
+            minTickGap={24}
+            interval={0}
+            tickFormatter={formatAxisAsOf}
           />
-          <YAxis domain={yDomain} tick={{ fill: "#94a3b8", fontSize: 11 }} width={40} />
+          <YAxis domain={yDomain} tick={{ fill: "#94a3b8", fontSize: 10 }} width={34} />
           <Tooltip
             contentStyle={{
               background: "#12162a",
@@ -672,15 +1088,15 @@ function CciChart({ points, yDomain = [0, 100], seriesName = "CCI" }) {
               borderRadius: 8,
             }}
             formatter={(value) => [`${value}`, seriesName]}
-            labelFormatter={(label) => `기준 ${label}`}
+            labelFormatter={(label) => `관측일 ${label}`}
           />
           <Area
             type="monotone"
             dataKey="cci"
             name={seriesName}
-            stroke="#c084fc"
-            strokeWidth={2.5}
-            fill="url(#ydsCcoCciFill)"
+            stroke={palette.stroke}
+            strokeWidth={2}
+            fill={`url(#${fillId})`}
             dot={false}
             isAnimationActive={false}
             connectNulls={false}
@@ -689,7 +1105,12 @@ function CciChart({ points, yDomain = [0, 100], seriesName = "CCI" }) {
       ) : (
         <div className="yds-cco__chart-empty">차트 영역 준비 중…</div>
       )}
-      <p className="yds-cco__chart-unit">단위: {seriesName}</p>
+      <div className="yds-cco__chart-meta">
+        <span>단위: {unitLabel || seriesName}</span>
+        {periodHint ? <span>기간 {periodHint}</span> : null}
+        {asOfHint ? <span>기준 {asOfHint}</span> : null}
+        <span>{data.length}점</span>
+      </div>
     </div>
   )
 }

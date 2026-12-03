@@ -4,8 +4,15 @@
  * License-safe product mode: never expose HY/BBB numeric values.
  */
 
-import { INDICATOR_CONFIG, REGIME_IDS } from "./config.js"
+import { INDICATOR_CONFIG, REGIME_IDS, licenseSafeIndicators } from "./config.js"
 import { classifyRegime } from "./regime.js"
+
+/** Product license_safe ids — HY/BBB excluded from trust aggregations. */
+const LICENSE_SAFE_IDS = licenseSafeIndicators().map((c) => c.id)
+const LICENSE_SAFE_WEIGHT_SUM = licenseSafeIndicators().reduce(
+  (s, c) => s + c.weightNominal,
+  0,
+)
 
 export const UI_FEED_STATUS = {
   PREPARING: "PREPARING",
@@ -38,6 +45,121 @@ export const UI_INDICATOR_ORDER = ["hy", "bbb", "sloos", "cpff", "bank", "cre", 
 export function formatScore(n, digits = 1) {
   if (n == null || !Number.isFinite(Number(n))) return null
   return Number(Number(n).toFixed(digits))
+}
+
+/**
+ * P3 completeness summary for license_safe indicators only.
+ * Does not alter CCI / Coverage / confidence.
+ * @param {Array<{ id: string, label?: string, quality?: string, frequency?: string, licenseRestricted?: boolean }>} indicators
+ */
+export function buildLicenseSafeDataCompleteness(indicators) {
+  const byId = new Map((indicators || []).map((i) => [i.id, i]))
+  /** @type {string[]} */
+  const staleIndicators = []
+  /** @type {string[]} */
+  const delayedIndicators = []
+  /** @type {string[]} */
+  const missingIndicators = []
+  let staleWeight = 0
+  let dailyStale = false
+  let quarterlyStale = false
+
+  for (const cfg of licenseSafeIndicators()) {
+    const row = byId.get(cfg.id)
+    const q = String(row?.quality || "MISSING").toUpperCase()
+    const label = row?.label || cfg.label || cfg.id
+    if (q === "STALE") {
+      staleIndicators.push(label)
+      staleWeight += cfg.weightNominal
+      if (cfg.frequency === "daily") dailyStale = true
+      if (cfg.frequency === "quarterly") quarterlyStale = true
+    } else if (q === "DELAYED") {
+      delayedIndicators.push(label)
+    } else if (q === "MISSING" || q === "INVALID" || q === "VINTAGE_UNAVAILABLE") {
+      missingIndicators.push(label)
+    }
+  }
+
+  const denom = LICENSE_SAFE_WEIGHT_SUM > 0 ? LICENSE_SAFE_WEIGHT_SUM : 0.65
+  return {
+    productIndicatorIds: [...LICENSE_SAFE_IDS],
+    staleCount: staleIndicators.length,
+    delayedCount: delayedIndicators.length,
+    missingCount: missingIndicators.length,
+    staleIndicators,
+    delayedIndicators,
+    missingIndicators,
+    staleWeightShare: Number((staleWeight / denom).toFixed(4)),
+    dailyStale,
+    quarterlyStale,
+  }
+}
+
+/**
+ * Collection health only when inventory/cache metadata exists.
+ * Does not treat retrievedAt or LIVE/STAGING feedStatus as live-collection OK.
+ * Current inventory path exposes cache `retrievedAt` only — no live success proof → never invent OK.
+ * @param {object | null | undefined} inventory
+ * @param {string | null | undefined} feedStatus
+ */
+export function buildCollectionHealth(inventory, feedStatus) {
+  if (!inventory || typeof inventory !== "object") return null
+
+  const explicitError =
+    typeof inventory.collectionError === "string" && inventory.collectionError.trim()
+      ? inventory.collectionError.trim()
+      : null
+  const explicitStatus =
+    typeof inventory.collectionStatus === "string" && inventory.collectionStatus.trim()
+      ? String(inventory.collectionStatus).trim().toUpperCase()
+      : null
+
+  // FAILED only when inventory already carries failure metadata (no invented failure signals).
+  if (explicitStatus === "FAILED" || explicitError) {
+    return {
+      collectionStatus: "FAILED",
+      lastSuccessfulFetchAt: null,
+      collectionError: explicitError || "collection_failed",
+    }
+  }
+
+  const rows =
+    inventory.indicators && typeof inventory.indicators === "object"
+      ? Object.values(inventory.indicators)
+      : []
+  const safeRows = rows.filter(
+    (r) => r && !r.licenseRestricted && LICENSE_SAFE_IDS.includes(r.id),
+  )
+  const retrieved = safeRows
+    .map((r) => r.retrievedAt)
+    .filter((t) => typeof t === "string" && t.trim())
+    .sort()
+  const lastRetrieved = retrieved.length ? retrieved[retrieved.length - 1] : null
+
+  const localFeeds = new Set([
+    UI_FEED_STATUS.LOCAL_CACHE,
+    UI_FEED_STATUS.LICENSE_SAFE_LOCAL,
+  ])
+  const isLocalCacheFeed = localFeeds.has(String(feedStatus || ""))
+
+  if (isLocalCacheFeed) {
+    // Local/cache path: CACHE_ONLY. retrievedAt is cache metadata, not live OK proof.
+    if (!safeRows.length && !lastRetrieved && explicitStatus == null) return null
+    return {
+      collectionStatus: "CACHE_ONLY",
+      lastSuccessfulFetchAt: lastRetrieved,
+      collectionError: null,
+    }
+  }
+
+  // Non-local feeds: no live collection-success metadata in current path → do not emit OK.
+  // If cache timestamps exist without a success verdict, surface UNKNOWN (not OK).
+  if (!lastRetrieved && explicitStatus == null) return null
+  return {
+    collectionStatus: "UNKNOWN",
+    lastSuccessfulFetchAt: null,
+    collectionError: null,
+  }
 }
 
 /**
@@ -84,7 +206,12 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
         riskScore: null,
         contribution: null,
         asOf: null,
+        observationDate: null,
+        releaseDate: null,
+        retrievedAt: null,
         quality: "LICENSE_RESTRICTED",
+        freshnessStatus: "LICENSE_RESTRICTED",
+        freshnessReason: null,
         statusLabel: "라이선스 제한",
         trend: "UNKNOWN",
         exposed: false,
@@ -94,6 +221,15 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
     const value = row?.lastValue ?? null
     const riskScore = row?.score ?? null
     const quality = row?.quality || "MISSING"
+    const observationDate = row?.lastObservationDate || null
+    const releaseDate =
+      row?.freshness?.releaseDate ??
+      row?.lastReleaseDate ??
+      row?.releaseDate ??
+      null
+    const retrievedAt = row?.retrievedAt ?? null
+    const freshnessReason =
+      row?.freshness?.reason ?? row?.freshnessReason ?? null
     const mom =
       row?.detail?.momentum?.shortDelta != null ? row.detail.momentum.shortDelta : null
     const trend =
@@ -126,8 +262,13 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
       delta: mom == null ? null : formatScore(mom, 2),
       riskScore: formatScore(riskScore, 1),
       contribution,
-      asOf: row?.lastObservationDate || asOf,
+      asOf: observationDate || asOf,
+      observationDate,
+      releaseDate,
+      retrievedAt,
       quality,
+      freshnessStatus: quality,
+      freshnessReason,
       statusLabel: qualityStatusLabel(quality, hold),
       trend,
       exposed: true,
@@ -145,7 +286,12 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
       row.delta = null
       row.riskScore = null
       row.contribution = null
+      row.observationDate = null
+      row.releaseDate = null
+      row.retrievedAt = null
       row.quality = "LICENSE_RESTRICTED"
+      row.freshnessStatus = "LICENSE_RESTRICTED"
+      row.freshnessReason = null
       row.statusLabel = "라이선스 제한"
       row.trend = "UNKNOWN"
     }
@@ -175,10 +321,17 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
   }
 
   const pitLabel = normalizePitLabel(engineResult.pitStatus || engineResult.pit)
+  const feedStatus = opts.feedStatus || UI_FEED_STATUS.LIVE
+  const dataCompleteness = buildLicenseSafeDataCompleteness(indicators)
+  const collectionHealth =
+    buildCollectionHealth(opts.inventory, feedStatus) ||
+    (opts.collectionHealth && typeof opts.collectionHealth === "object"
+      ? opts.collectionHealth
+      : null)
 
   return {
     mode: "license_safe",
-    feedStatus: opts.feedStatus || UI_FEED_STATUS.LIVE,
+    feedStatus,
     asOf,
     updatedAt: opts.updatedAt || null,
     cci,
@@ -192,13 +345,15 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
     pitLabel,
     statusLabel: hold
       ? "데이터 부족 · 해석 보류"
-      : opts.feedStatus === UI_FEED_STATUS.LOCAL_CACHE
+      : feedStatus === UI_FEED_STATUS.LOCAL_CACHE
         ? "로컬 캐시 관측 · NON_PIT"
         : pitLabel === "PIT"
           ? "데이터 충분 · 관측 가능"
           : "관측 가능 · 출처 확인 필요",
     regime: adaptRegime(regime),
     indicators,
+    dataCompleteness,
+    collectionHealth,
     narrative: buildNarrative({
       cci,
       cciDelta,
@@ -206,7 +361,7 @@ export function adaptEngineResultToUi(engineResult, opts = {}) {
       indicators: indicators.filter((i) => i.exposed),
       regime: adaptRegime(regime),
       pitLabel,
-      localCache: opts.feedStatus === UI_FEED_STATUS.LOCAL_CACHE,
+      localCache: feedStatus === UI_FEED_STATUS.LOCAL_CACHE,
     }),
     checklist: buildChecklist(indicators),
     history: opts.history || null,
@@ -288,21 +443,29 @@ export function adaptLocalHistoryBundleToUi(bundle) {
         observationDate: null,
         releaseDate: null,
         retrievedAt: null,
+        freshnessStatus: "LICENSE_RESTRICTED",
+        freshnessReason: null,
         seriesPoints: [],
         unit: null,
         source: null,
         valuesExcluded: true,
       }
     }
+    const observationDate =
+      s.lastObservationDate || row.observationDate || row.asOf || null
+    const releaseDate = s.lastReleaseDate || row.releaseDate || null
+    const retrievedAt = s.retrievedAt || row.retrievedAt || null
     return {
       ...row,
       value: s.lastValue == null ? row.value : formatScore(s.lastValue, 4),
       valueDisplay: s.lastValue == null ? row.valueDisplay : formatScore(s.lastValue, 2),
       priorValue: s.priorValue == null ? null : formatScore(s.priorValue, 4),
       valueDelta: s.delta == null ? null : formatScore(s.delta, 3),
-      observationDate: s.lastObservationDate || row.asOf,
-      releaseDate: s.lastReleaseDate || null,
-      retrievedAt: s.retrievedAt || null,
+      observationDate,
+      releaseDate,
+      retrievedAt,
+      freshnessStatus: row.freshnessStatus || row.quality,
+      freshnessReason: row.freshnessReason || null,
       unit: s.unit || null,
       source: s.source || null,
       frequency: s.frequency || row.frequency,
@@ -310,6 +473,9 @@ export function adaptLocalHistoryBundleToUi(bundle) {
       pitLabel: s.pitLabel || "NON_PIT",
     }
   })
+
+  base.dataCompleteness = buildLicenseSafeDataCompleteness(base.indicators)
+  base.collectionHealth = buildCollectionHealth(bundle.inventory, base.feedStatus)
 
   base.statusLabel = base.hold
     ? "데이터 부족 · 해석 보류"
@@ -358,7 +524,12 @@ export function adaptResearchSnapshotToUi(snapshot) {
         riskScore: null,
         contribution: null,
         asOf: null,
+        observationDate: null,
+        releaseDate: null,
+        retrievedAt: null,
         quality: "LICENSE_RESTRICTED",
+        freshnessStatus: "LICENSE_RESTRICTED",
+        freshnessReason: null,
         statusLabel: "라이선스 제한",
         trend: "UNKNOWN",
         exposed: false,
@@ -367,6 +538,8 @@ export function adaptResearchSnapshotToUi(snapshot) {
     const row = scoreById.get(id)
     const riskScore = row?.score ?? null
     const quality = row?.quality || "MISSING"
+    const observationDate = row?.observationDate || row?.asOf || latest.asOf || null
+    const releaseDate = row?.releaseDate || null
     return {
       id,
       label: meta.label || INDICATOR_LABELS[id] || id,
@@ -380,7 +553,12 @@ export function adaptResearchSnapshotToUi(snapshot) {
       riskScore: formatScore(riskScore, 1),
       contribution: null,
       asOf: latest.asOf,
+      observationDate,
+      releaseDate,
+      retrievedAt: null,
       quality,
+      freshnessStatus: quality,
+      freshnessReason: row?.freshnessReason || null,
       statusLabel: qualityStatusLabel(quality, hold),
       trend: "UNKNOWN",
       exposed: true,
@@ -420,6 +598,8 @@ export function adaptResearchSnapshotToUi(snapshot) {
     statusLabel: hold ? "데이터 부족 · 해석 보류" : "연구 스냅샷 · 실시간 피드 아님",
     regime: adaptRegime(regimeInput),
     indicators,
+    dataCompleteness: buildLicenseSafeDataCompleteness(indicators),
+    collectionHealth: null,
     narrative: buildNarrative({
       cci,
       cciDelta,
@@ -460,7 +640,12 @@ export function buildPreparingSnapshot({ reason } = {}) {
       riskScore: null,
       contribution: null,
       asOf: null,
+      observationDate: null,
+      releaseDate: null,
+      retrievedAt: null,
       quality: licenseRestricted ? "LICENSE_RESTRICTED" : "MISSING",
+      freshnessStatus: licenseRestricted ? "LICENSE_RESTRICTED" : "MISSING",
+      freshnessReason: null,
       statusLabel: licenseRestricted ? "라이선스 제한" : "데이터 준비 중",
       trend: "UNKNOWN",
       exposed: !licenseRestricted,
@@ -489,6 +674,8 @@ export function buildPreparingSnapshot({ reason } = {}) {
       knownIds: [...REGIME_IDS],
     },
     indicators,
+    dataCompleteness: buildLicenseSafeDataCompleteness(indicators),
+    collectionHealth: null,
     narrative: [
       "실시간·자동 수집 피드가 아직 연결되지 않았습니다.",
       "임의의 점수를 표시하지 않으며, 데이터가 준비되면 License-safe CCI와 국면이 표시됩니다.",

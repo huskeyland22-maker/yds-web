@@ -170,6 +170,15 @@ export function latestCollectedHistoryRow(rows) {
  * @param {object | null | undefined} storePanic
  */
 export function resolveLivePanicData(historyPanic, deskPanic, storePanic) {
+  const explicitAbsence = [deskPanic, storePanic].some(
+    (item) =>
+      item &&
+      (item.latestStatus === "NO_DATA" ||
+        item.latestStatus === "ERROR" ||
+        item.observationClass === "none"),
+  )
+  if (explicitAbsence) return null
+
   const pickTrusted = (items) =>
     items
       .filter((item) => item && !isSeedSnapshot(item))

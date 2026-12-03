@@ -6,22 +6,31 @@ import { panicEmergencyHubData, PANIC_EMERGENCY_ROWS } from "./panicEmergencyFal
 import {
   fetchLatestPanicIndexHistoryCore,
   fetchLatestPanicMetricsRow,
-  panicObjectFromHistoryCoreRow,
-  panicObjectFromLatestRow,
+  resolvePanicLatestServe,
 } from "./latestPanicMetrics.js"
 import {
   fetchPanicMetricsRows,
-  panicObjectFromRows,
   probePanicMetricsNumericInsert,
 } from "./panicMetricsHub.js"
-import { computePanicServeMeta } from "./panicServeMeta.js"
 import { fetchPanicIndexHistoryRows } from "./panicIndexHistory.js"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+
+/** Task 208 — load serve-meta with mtime bust so local Vite picks up isolation without full restart. */
+async function loadComputePanicServeMeta() {
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "panicServeMeta.js")
+  const t = fs.statSync(file).mtimeMs
+  const mod = await import(`${pathToFileURL(file).href}?mtime=${t}`)
+  return mod.computePanicServeMeta
+}
 import {
   fetchMarketCycleHistoryRows,
   marketCycleRowToClient,
 } from "./marketCycleHistory.js"
 import { fetchPanicHistoryV2Rows, backfillPanicHistoryV2FromIndexHistory } from "./panicHistoryV2Db.js"
 import { persistPanicPayload } from "./panicPipeline.js"
+import { assertPanicStagingWriteAllowed } from "./panicStagingWriteGuard.js"
 import {
   coercePanicSavePayload,
   stripNilEntries,
@@ -73,12 +82,14 @@ export async function handlePanicModeLatest(req, res) {
   }
 
   let latestRow = null
+  let latestError = null
   let historyRow = null
   let rows = []
 
   try {
     latestRow = await fetchLatestPanicMetricsRow()
   } catch (err) {
+    latestError = err
     console.warn("[panic] latest_panic_metrics", err)
   }
   try {
@@ -93,26 +104,23 @@ export async function handlePanicModeLatest(req, res) {
     rows = []
   }
 
-  const fromLatest = panicObjectFromLatestRow(latestRow)
-  const fromHistory = panicObjectFromHistoryCoreRow(historyRow)
-  const fromEav = rows?.length ? panicObjectFromRows(rows) : null
-  const data = fromLatest ?? fromHistory ?? fromEav
-
-  if (!data) {
-    respondEmergency("no_db_rows")
-    return
-  }
-
-  const meta = computePanicServeMeta(rows, data)
+  const served = resolvePanicLatestServe({ latestRow, latestError, historyRow })
+  const data = served.data
+  const computePanicServeMeta = await loadComputePanicServeMeta()
+  const meta = computePanicServeMeta(rows, served.latestStatus === "OK" ? data : null)
+  meta.latestStatus = served.latestStatus
+  meta.observationClass = served.latestStatus === "OK" ? "latest" : "none"
   res.status(200).json({
     ok: true,
-    success: true,
+    success: served.latestStatus !== "ERROR",
     data,
+    historical: served.historical,
     meta,
     rowCount: Array.isArray(rows) ? rows.length : 0,
-    empty: false,
+    empty: served.empty,
+    latestStatus: served.latestStatus,
     sources: {
-      latest_panic_metrics: Boolean(latestRow),
+      latest_panic_metrics: served.latestStatus === "OK",
       panic_index_history: Boolean(historyRow),
       panic_metrics: rows.length > 0,
     },
@@ -237,6 +245,17 @@ export async function handlePanicModeUpdate(req, res) {
     res.status(503).json({ ok: false, error: "supabase_not_configured" })
     return
   }
+  const stagingWriteGate = assertPanicStagingWriteAllowed(process.env)
+  if (!stagingWriteGate.ok) {
+    res.status(403).json({
+      ok: false,
+      error: "panic_staging_write_blocked",
+      code: stagingWriteGate.reason || "panic_staging_write_blocked",
+      stage: "panic_staging_write_guard",
+      project: stagingWriteGate.project,
+    })
+    return
+  }
   let savePayload = {}
   try {
     const raw = typeof req.body === "object" && req.body ? req.body : {}
@@ -292,6 +311,7 @@ export async function handlePanicModeUpdate(req, res) {
       ok: true,
       data: result.data,
       history: result.history,
+      latestSync: result.latestSync ?? null,
       panicHistoryV2: result.panicHistoryV2,
       meta: result.meta,
       report: result.report ?? null,

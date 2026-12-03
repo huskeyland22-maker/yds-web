@@ -10,7 +10,7 @@
 import { verifyFirebaseAuthUser } from "./firebaseIdToken.js"
 import {
   MembershipLookupError,
-  resolveDetailAccess,
+  composeMeMembershipResponse,
   resolveUserMembership,
 } from "./userMembership.js"
 
@@ -63,19 +63,10 @@ export async function handleMeMembership(req, res, deps = {}) {
   }
 
   try {
-    // FREE/PRO from ledger; operator from Firebase claims (role=operator) via resolveDetailAccess.
+    // Ledger FREE/PRO; INTERNAL composed from verified Firebase role=operator (no DB write).
     // temporaryOwnerPro bypass is intentionally unused on this Preview verification branch.
     const membership = await resolve(uid)
-    const access = resolveDetailAccess(membership, claims)
-    return res.status(200).json({
-      plan: membership.plan,
-      status: membership.status,
-      source: membership.source,
-      updatedAt: membership.updatedAt,
-      reason: membership.reason,
-      audience: access.audience,
-      detailAccess: access.detailAccess,
-    })
+    return res.status(200).json(composeMeMembershipResponse(membership, claims))
   } catch (e) {
     if (e instanceof MembershipLookupError && e.code === "supabase_not_configured") {
       return res.status(503).json({ error: "supabase_not_configured" })

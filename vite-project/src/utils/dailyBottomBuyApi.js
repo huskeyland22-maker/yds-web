@@ -28,17 +28,22 @@ export function applyDailyBottomBuyAccess(payload, isPro) {
  */
 export async function fetchDailyBottomBuySnapshot({ signal } = {}) {
   const apiUrl = withNoStoreQuery(API_PATH)
+  /** @type {string | null} */
+  let apiFailReason = null
   try {
     const headers = await withOptionalBearerAuth(LIVE_JSON_GET_INIT.headers)
     const res = await fetch(apiUrl, { ...LIVE_JSON_GET_INIT, headers, signal })
     if (res.ok) {
       const json = await res.json()
       if (json?.ok && Array.isArray(json.all)) {
-        return { ...json, source: "api" }
+        return { ...json, source: "api", apiFailReason: null }
       }
+      apiFailReason = "invalid_payload"
+    } else {
+      apiFailReason = `http_${res.status}`
     }
   } catch {
-    /* fall through to static snapshot */
+    apiFailReason = "network_error"
   }
 
   const snapUrl = withNoStoreQuery(SNAPSHOT_PATH)
@@ -49,5 +54,6 @@ export async function fetchDailyBottomBuySnapshot({ signal } = {}) {
   return {
     ...redactDailyBottomBuyPayload({ ...json2, source: json2.source || "snapshot" }),
     source: "snapshot",
+    apiFailReason,
   }
 }

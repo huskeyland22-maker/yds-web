@@ -1,9 +1,11 @@
 import { useMemo } from "react"
 import { buildPanicScoreCompositionReport } from "../../content/ydsPanicScoreComposition.js"
+import { resolvePanicIndexStatus } from "../../utils/tradingScores.js"
 import {
-  getPanicScoreV2,
-  resolvePanicIndexStatus,
-} from "../../utils/tradingScores.js"
+  describePanicScorePresentation,
+  PANIC_ROLE_LINE,
+} from "../../utils/panicDataFreshness.js"
+import { resolveOfficialPanicScore } from "../../panic/panicOfficialScore.js"
 
 /** @param {number} score */
 function resolvePanicAccentTier(score) {
@@ -30,9 +32,13 @@ export default function YdsMarketPanicSecondaryPanel({
   className = "",
   embedded = false,
 }) {
-  const score = useMemo(() => getPanicScoreV2(panicData), [panicData])
+  const score = useMemo(() => resolveOfficialPanicScore(panicData), [panicData])
   const status = useMemo(() => resolvePanicIndexStatus(score), [score])
   const composition = useMemo(() => buildPanicScoreCompositionReport(panicData), [panicData])
+  const presentation = useMemo(
+    () => describePanicScorePresentation(panicData, score),
+    [panicData, score],
+  )
 
   const accentTier = score != null ? resolvePanicAccentTier(score) : "overheat"
 
@@ -45,9 +51,11 @@ export default function YdsMarketPanicSecondaryPanel({
         "yds-market-panic-secondary--core3",
         `yds-market-panic-secondary--accent-${accentTier}`,
       ].join(" ")}
+      data-score-status={presentation.scoreStatus}
     >
       <div className="yds-market-panic-secondary__title-row">
         <p className="yds-market-panic-secondary__title">공포·패닉 매수</p>
+        <p className="yds-market-panic-secondary__role">{PANIC_ROLE_LINE}</p>
       </div>
 
       <div className="yds-market-panic-secondary__body">
@@ -82,12 +90,14 @@ export default function YdsMarketPanicSecondaryPanel({
           </>
         ) : (
           <div className="yds-market-panic-secondary__incomplete" role="status">
-            <p className="yds-market-panic-secondary__incomplete-title">데이터 입력 필요</p>
+            <p className="yds-market-panic-secondary__incomplete-title">
+              {presentation.headline}
+            </p>
             <p className="yds-market-panic-secondary__incomplete-body">
-              일부 지표 데이터가 없어 Panic Index를 계산할 수 없습니다.
+              {presentation.detail}
             </p>
             <p className="yds-market-panic-secondary__incomplete-hint">
-              VIX · CNN Fear &amp; Greed · Cboe Total P/C를 모두 입력해 주세요.
+              상태 · {presentation.scoreStatus} · HY/BBB 미포함
             </p>
           </div>
         )}

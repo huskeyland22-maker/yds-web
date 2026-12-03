@@ -29,6 +29,7 @@ import { buildMarketCyclePositionModel } from "../home/marketCyclePositionModel.
 import { useAppDataStore } from "../store/appDataStore.js"
 import { usePanicStore } from "../store/panicStore.js"
 import { mergeCycleRows, panicDataFromCycleRow } from "../utils/cycleHistoryUtils.js"
+import { panicDataFromHubMetrics } from "../utils/resolveLatestPanicMetrics.js"
 import { resolveCycleHistoryRows } from "../utils/panicHistoryRows.js"
 import {
   latestCollectedHistoryRow,
@@ -36,6 +37,7 @@ import {
   resolveLivePanicData,
 } from "../utils/panicDataFreshness.js"
 import { fetchDailyBottomBuySnapshot } from "../utils/dailyBottomBuyApi.js"
+import { fetchPanicHubLatestOptional } from "../config/api.js"
 import { fetchEquityDailyBottomBuy } from "../utils/equityDailyBottomBuyApi.js"
 import { kstCalendarKey } from "../utils/formatDataAge.js"
 import { resolveOfficialPanicScore } from "../panic/panicOfficialScore.js"
@@ -174,10 +176,43 @@ export default function YdsHomePage() {
     return latestCycleRow
   }, [latestCycleRow])
 
-  const panicData = useMemo(
-    () => resolveLivePanicData(historyPanic, deskPanic ?? hubPanic, storePanic),
-    [historyPanic, deskPanic, hubPanic, storePanic],
-  )
+  const [liveHub, setLiveHub] = useState(null)
+  useEffect(() => {
+    let cancelled = false
+    let refreshing = false
+    const load = async () => {
+      if (refreshing) return
+      refreshing = true
+      try {
+        const data = await fetchPanicHubLatestOptional({ debugLog: false })
+        if (!cancelled && data && data.__emergency !== true) setLiveHub(data)
+      } finally {
+        refreshing = false
+      }
+    }
+    void load()
+    const timer = setInterval(() => {
+      void load()
+    }, 30000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [])
+
+  const panicData = useMemo(() => {
+    const source = liveHub ?? hubPanic
+    const hubTriad = panicDataFromHubMetrics(source)
+    if (hubTriad) {
+      const date = String(source?.updatedAt ?? source?.date ?? "").slice(0, 10)
+      return {
+        ...source,
+        ...hubTriad,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : hubTriad.date ?? null,
+      }
+    }
+    return resolveLivePanicData(historyPanic, deskPanic ?? hubPanic, storePanic)
+  }, [liveHub, historyPanic, deskPanic, hubPanic, storePanic])
 
   useEffect(() => {
     let cancelled = false

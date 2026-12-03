@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   audienceFromApiBody,
+  isInternalUnlocked,
   isMembershipVerifyUiEnabled,
   isProUnlocked,
   MEMBERSHIP_STATUS,
@@ -13,8 +14,11 @@ import {
 } from "./ydsMembership.js"
 
 describe("ydsMembership", () => {
-  it("unlocks PRO only for status pro", () => {
+  it("unlocks PRO only for status pro (INTERNAL is not PRO)", () => {
     expect(isProUnlocked(MEMBERSHIP_STATUS.PRO)).toBe(true)
+    expect(isProUnlocked(MEMBERSHIP_STATUS.INTERNAL)).toBe(false)
+    expect(isInternalUnlocked(MEMBERSHIP_STATUS.INTERNAL)).toBe(true)
+    expect(isInternalUnlocked(MEMBERSHIP_STATUS.PRO)).toBe(false)
     expect(isProUnlocked(MEMBERSHIP_STATUS.FREE)).toBe(false)
     expect(isProUnlocked(MEMBERSHIP_STATUS.LOADING)).toBe(false)
     expect(isProUnlocked(MEMBERSHIP_STATUS.ERROR)).toBe(false)
@@ -24,6 +28,7 @@ describe("ydsMembership", () => {
 
   it("maps API body without trusting missing/unknown plan as PRO", () => {
     expect(membershipStatusFromApiBody({ plan: "pro" })).toBe(MEMBERSHIP_STATUS.PRO)
+    expect(membershipStatusFromApiBody({ plan: "internal" })).toBe(MEMBERSHIP_STATUS.INTERNAL)
     expect(membershipStatusFromApiBody({ plan: "free", reason: "missing_row" })).toBe(
       MEMBERSHIP_STATUS.FREE,
     )
@@ -32,7 +37,8 @@ describe("ydsMembership", () => {
     expect(membershipStatusFromApiBody(null)).toBe(MEMBERSHIP_STATUS.FREE)
   })
 
-  it("header badge shows PRO/FREE only after resolved membership", () => {
+  it("header badge shows INTERNAL/PRO/FREE after resolved membership", () => {
+    expect(membershipPlanBadgeLabel(MEMBERSHIP_STATUS.INTERNAL)).toBe("INTERNAL")
     expect(membershipPlanBadgeLabel(MEMBERSHIP_STATUS.PRO)).toBe("PRO")
     expect(membershipPlanBadgeLabel(MEMBERSHIP_STATUS.FREE)).toBe("FREE")
     expect(membershipPlanBadgeLabel(MEMBERSHIP_STATUS.LOADING)).toBe(null)
@@ -41,16 +47,21 @@ describe("ydsMembership", () => {
     expect(membershipPlanBadgeLabel(null)).toBe(null)
   })
 
-  it("account card caption follows me-membership status (never hardcodes Premium for FREE)", () => {
-    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.PRO)).toBe("Premium access")
-    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.FREE)).toBe("Free access")
+  it("account card caption follows me-membership status", () => {
+    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.INTERNAL)).toBe("운영자 계정")
+    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.PRO)).toBe("유료 회원")
+    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.FREE)).toBe("무료 회원")
     expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.LOADING)).toBe("확인 중…")
-    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.ERROR)).toBe("Free access")
+    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.ERROR)).toBe("무료 회원")
     expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.LOGGED_OUT)).toBe(null)
     expect(membershipAccountAccessCaption(null)).toBe(null)
   })
 
   it("header presentation keeps layout during loading and fail-closed FREE on error", () => {
+    expect(membershipHeaderBadgeState(MEMBERSHIP_STATUS.INTERNAL)).toEqual({
+      kind: "internal",
+      label: "INTERNAL",
+    })
     expect(membershipHeaderBadgeState(MEMBERSHIP_STATUS.PRO)).toEqual({ kind: "pro", label: "PRO" })
     expect(membershipHeaderBadgeState(MEMBERSHIP_STATUS.FREE)).toEqual({ kind: "free", label: "FREE" })
     expect(membershipHeaderBadgeState(MEMBERSHIP_STATUS.LOADING)).toEqual({
@@ -115,7 +126,8 @@ describe("ydsMembership", () => {
   })
 
   it("preserves server audience without inventing operator from plan", () => {
-    expect(audienceFromApiBody({ audience: "operator", plan: "free" })).toBe("operator")
+    expect(audienceFromApiBody({ audience: "operator", plan: "internal" })).toBe("operator")
+    expect(audienceFromApiBody({ audience: "member", plan: "pro" })).toBe("member")
     expect(audienceFromApiBody({ audience: "pro", plan: "pro" })).toBe("pro")
     expect(audienceFromApiBody({ audience: "free", plan: "free" })).toBe("free")
     expect(audienceFromApiBody({ audience: "OPERATOR" })).toBe("operator")
@@ -124,22 +136,22 @@ describe("ydsMembership", () => {
     expect(audienceFromApiBody(null)).toBe(null)
   })
 
-  it("shows OPERATOR badge only for audience operator (FREE plan caption unchanged)", () => {
+  it("shows OPERATOR badge for operator audience; INTERNAL plan label for ops", () => {
     expect(showOperatorMembershipBadge("operator")).toBe(true)
+    expect(showOperatorMembershipBadge("member")).toBe(false)
     expect(showOperatorMembershipBadge("pro")).toBe(false)
-    expect(showOperatorMembershipBadge("free")).toBe(false)
     expect(showOperatorMembershipBadge(null)).toBe(false)
 
     expect(
       membershipVerifyDisplayModel({
-        plan: "free",
+        plan: "internal",
         ledgerStatus: "active",
         source: "manual",
-        reason: "plan_free",
+        reason: "operator_internal",
         audience: "operator",
       }),
     ).toMatchObject({
-      planLabel: "FREE",
+      planLabel: "INTERNAL",
       showOperatorBadge: true,
     })
     expect(
@@ -148,7 +160,7 @@ describe("ydsMembership", () => {
         ledgerStatus: "active",
         source: "manual",
         reason: "plan_free",
-        audience: "free",
+        audience: "member",
       }),
     ).toMatchObject({
       planLabel: "FREE",
@@ -160,12 +172,12 @@ describe("ydsMembership", () => {
         ledgerStatus: "active",
         source: "stripe",
         reason: "plan_pro",
-        audience: "pro",
+        audience: "member",
       }),
     ).toMatchObject({
       planLabel: "PRO",
       showOperatorBadge: false,
     })
-    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.FREE)).toBe("Free access")
+    expect(membershipAccountAccessCaption(MEMBERSHIP_STATUS.FREE)).toBe("무료 회원")
   })
 })

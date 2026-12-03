@@ -160,11 +160,11 @@ export const STRATEGY_LINK_INTRO = {
 
 export const HISTORY_COMPARE_COPY = {
   intro:
-    "아래 시계열은 License-safe CCI의 과거 관측(주로 NON_PIT)입니다. 당시 투자자가 실시간으로 알 수 있었던 PIT 정보처럼 표현하지 않습니다.",
+    "확보된 CORE 위험 점수 이력만 표시합니다. 금융위기·코로나 등 별도 에피소드 데이터가 없으면 임의로 만들지 않습니다.",
   limits: [
     "과거 구간과의 유사점은 형태 비교일 뿐, 침체·수익률 예측이 아닙니다.",
-    "NON_PIT 수치는 이후 개정·발표 지연이 반영된 current vintage일 수 있습니다.",
-    "연구용 위기 에피소드(COVID·2022–23·GFC)는 참고 레이어이며 상단 Staging 실데이터와 혼동하지 않습니다.",
+    "과거 점수는 현재와 산출 조건이 다를 수 있어 직접 비교에 주의가 필요합니다.",
+    "WINDOW/GRADE는 미보정 참고값이며 확정 등급이 아닙니다.",
   ],
   noForecast: "검증되지 않은 경기 침체 예측·미래 수익률 전망은 표시하지 않습니다.",
 }

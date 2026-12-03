@@ -13,18 +13,24 @@
 
 import { isSupabaseConfigured, supabaseRest } from "./supabaseRest.js"
 
-export const MEMBERSHIP_PLANS = Object.freeze({ FREE: "free", PRO: "pro" })
+export const MEMBERSHIP_PLANS = Object.freeze({
+  FREE: "free",
+  PRO: "pro",
+  /** Internal ops (owner/operator). Never granted via client plan or paid subscription alone. */
+  INTERNAL: "internal",
+})
 
 /**
- * @typedef {"free" | "pro"} MembershipPlan
+ * @typedef {"free" | "pro" | "internal"} MembershipPlan
  * @typedef {"none" | "active" | "revoked" | string} MembershipStatus
+ * @typedef {"operator" | "member"} MembershipAudience
  *
  * @typedef {{
  *   plan: MembershipPlan
  *   status: MembershipStatus
  *   source: string | null
  *   updatedAt: string | null
- *   reason: "missing_row" | "inactive" | "plan_free" | "plan_pro" | "temporary_owner_pro"
+ *   reason: "missing_row" | "inactive" | "plan_free" | "plan_pro" | "temporary_owner_pro" | "operator_internal"
  * }} MembershipResolution
  */
 
@@ -171,14 +177,57 @@ export function isOperatorClaim(claims) {
 }
 
 /**
- * Detail analysis allowance. Subscription PRO and operator stay distinct.
+ * Detail analysis allowance. INTERNAL (operator claim) and PRO stay distinct.
  * Lookup failure must be handled by the caller — this does not treat errors as allowed.
+ * Audience:
+ * - operator → Firebase role=operator (owner/ops; same internal privilege)
+ * - member → signed-in non-operator (FREE or PRO distinguished by plan)
  * @param {MembershipResolution | null | undefined} membership
  * @param {unknown} claims
- * @returns {{ detailAccess: boolean, audience: "pro" | "operator" | "free" }}
+ * @returns {{ detailAccess: boolean, audience: MembershipAudience }}
  */
 export function resolveDetailAccess(membership, claims) {
-  if (isProMembership(membership)) return { detailAccess: true, audience: "pro" }
+  // Operator/owner first: never classify as paid PRO even if ledger plan is pro.
   if (isOperatorClaim(claims)) return { detailAccess: true, audience: "operator" }
-  return { detailAccess: false, audience: "free" }
+  if (isProMembership(membership)) return { detailAccess: true, audience: "member" }
+  return { detailAccess: false, audience: "member" }
+}
+
+/**
+ * Compose public /api/me-membership fields from ledger + verified claims.
+ * Does not write the ledger. INTERNAL is claim-derived only (not client-supplied).
+ * @param {MembershipResolution} membership
+ * @param {unknown} claims
+ * @returns {{
+ *   plan: MembershipPlan
+ *   status: MembershipStatus
+ *   source: string | null
+ *   updatedAt: string | null
+ *   reason: MembershipResolution["reason"]
+ *   audience: MembershipAudience
+ *   detailAccess: boolean
+ * }}
+ */
+export function composeMeMembershipResponse(membership, claims) {
+  const access = resolveDetailAccess(membership, claims)
+  if (access.audience === "operator") {
+    return {
+      plan: MEMBERSHIP_PLANS.INTERNAL,
+      status: membership.status,
+      source: membership.source,
+      updatedAt: membership.updatedAt,
+      reason: "operator_internal",
+      audience: "operator",
+      detailAccess: true,
+    }
+  }
+  return {
+    plan: membership.plan === MEMBERSHIP_PLANS.PRO ? MEMBERSHIP_PLANS.PRO : MEMBERSHIP_PLANS.FREE,
+    status: membership.status,
+    source: membership.source,
+    updatedAt: membership.updatedAt,
+    reason: membership.reason,
+    audience: "member",
+    detailAccess: access.detailAccess === true,
+  }
 }

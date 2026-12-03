@@ -1,6 +1,6 @@
 import { isSupabaseConfigured } from "../_lib/supabaseRest.js"
 import { verifyCronRequest } from "../_lib/cronAuth.js"
-import { runPanicCollectJob } from "../_lib/panicPipeline.js"
+import { panicCollectResponseStatus, runPanicCollectJob } from "../_lib/panicPipeline.js"
 
 function noStore(res) {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
@@ -29,8 +29,8 @@ export default async function handler(req, res) {
 
   try {
     const result = await runPanicCollectJob()
-    res.status(200).json({
-      ok: true,
+    res.status(panicCollectResponseStatus(result)).json({
+      ok: result.ok !== false,
       ...result,
     })
   } catch (e) {

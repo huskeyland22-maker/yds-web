@@ -322,7 +322,7 @@ function buildOnRrpGuide(tip, delta, deltaPct) {
     means:
       "연준 ON RRP(역레포) 이용 잔액(accepted)입니다. 은행 준비금·전체 시스템 유동성과 동일 개념이 아닙니다.",
     cannot_alone:
-      "rrp_decline_alone_does_not_raise_risk — 잔액 감소만으로 유동성 악화·신용위험 증가를 단정하지 않습니다.",
+      "잔액 감소만으로 유동성 악화·신용위험 증가를 단정하지 않습니다. 은행 준비금과 동일시하지 않습니다.",
     next_check: [
       "준비금·단기 자금시장 여건",
       "국채 발행·현금 수요",

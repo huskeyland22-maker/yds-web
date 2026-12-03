@@ -509,7 +509,7 @@
   color: var(--yds-text-secondary);
 }
 
-/* Membership verify — OPERATOR audience badge (display-only; plan stays FREE) */
+/* Membership verify — OPERATOR audience badge (display-only; plan may be INTERNAL) */
 .yds-membership-operator-badge {
   display: inline-flex;
   align-items: center;
@@ -1148,6 +1148,20 @@
   font-size: 0.52rem;
   font-weight: 750;
   letter-spacing: 0.04em;
+}
+
+.yds-sidebar-account__plan--internal {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(14, 116, 144, 0.22);
+  color: #e0f2fe;
+}
+
+.yds-sidebar-account__caption {
+  margin: 0.1rem 0 0;
+  color: #94a3b8;
+  font-size: 0.58rem;
+  font-weight: 550;
+  line-height: 1.25;
 }
 
 .yds-sidebar-account__actions {

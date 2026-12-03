@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from "react"
-import { isProUnlocked, MEMBERSHIP_STATUS } from "../content/ydsMembership.js"
+import { isInternalUnlocked, isProUnlocked, MEMBERSHIP_STATUS } from "../content/ydsMembership.js"
 import { useMembershipQuery } from "../hooks/useMembershipQuery.js"
 
 const MembershipContext = createContext(null)
@@ -23,6 +23,7 @@ export function MembershipProvider({ children }) {
 
   const value = useMemo(() => {
     const isPro = isProUnlocked(status)
+    const isInternal = isInternalUnlocked(status)
     return {
       status,
       authReady,
@@ -35,6 +36,7 @@ export function MembershipProvider({ children }) {
       refreshedAt,
       refresh,
       isPro,
+      isInternal,
       /** True while auth is not ready or membership fetch is in flight */
       isLoading: !authReady || status === MEMBERSHIP_STATUS.LOADING,
       isLoggedOut: status === MEMBERSHIP_STATUS.LOGGED_OUT,
@@ -65,7 +67,7 @@ export function MembershipProvider({ children }) {
  * @returns {{
  *   status: import("../content/ydsMembership.js").MembershipStatus
  *   authReady: boolean
- *   plan: "free" | "pro" | null
+ *   plan: "free" | "pro" | "internal" | null
  *   ledgerStatus: string | null
  *   source: string | null
  *   reason: string | null
@@ -74,6 +76,7 @@ export function MembershipProvider({ children }) {
  *   refreshedAt: number | null
  *   refresh: () => void
  *   isPro: boolean
+ *   isInternal: boolean
  *   isLoading: boolean
  *   isLoggedOut: boolean
  *   isError: boolean
@@ -96,6 +99,7 @@ export function useMembership() {
       refreshedAt: null,
       refresh: () => {},
       isPro: false,
+      isInternal: false,
       isLoading: false,
       isLoggedOut: false,
       isError: true,

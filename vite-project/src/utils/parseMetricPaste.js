@@ -72,7 +72,11 @@ export const METRIC_PASTE_RULES = [
   { key: "skew", patterns: [/\bSKEW(?:\s*Index)?\b/i] },
   {
     key: "putCall",
-    patterns: [/(?:P\s*\/\s*C\s*Ratio|풋\s*\/\s*콜|Put\s*\/\s*Call|PutCall|풋콜|Put-Call)/i],
+    patterns: [
+      /Cboe\s*Total\s*P\s*\/\s*C/i,
+      /Total\s*P\s*\/\s*C/i,
+      /(?:P\s*\/\s*C\s*Ratio|풋\s*\/\s*콜|Put\s*\/\s*Call|PutCall|풋콜|Put-Call)/i,
+    ],
   },
   {
     key: "highYield",
@@ -133,13 +137,13 @@ function compilePasteRegexes() {
     /(?:회복|주의|안정|탐욕|공포|과열|낙관|흔들림|패닉|극단|위험|급등|🟢|🟡|🔴|⚪)\b/giu
 }
 
-/** AI 입력 고정 포맷 — Panic Index 핵심 3지표 */
+/** AI 입력 고정 포맷 — Panic Index 핵심 3지표. Cboe Total P/C는 원본 비율. */
 export const PANIC_CORE3_BLOCK_TEMPLATE = `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📊 패닉 지수 | YYYY-MM-DD
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-① VIX                 17.10
-② CNN Fear & Greed       31
-③ Cboe Total P/C       0.91
+① VIX                 18.38
+② CNN Fear & Greed       32
+③ Cboe Total P/C       0.89
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`
 
 /** @deprecated alias — 핵심 3지표 템플릿 */
@@ -172,23 +176,72 @@ export function isNinePanicDeskFormat(text) {
   return NINE_PANIC_HEADER_RE.test(s) && NINE_PANIC_LINE_RULES.some((r) => r.label.test(s))
 }
 
+const NINE_LINE_LABEL = {
+  vix: "VIX",
+  fearGreed: "CNN Fear & Greed",
+  putCall: "Cboe Total P/C",
+  vxn: "VXN",
+  bofa: "BofA",
+  move: "MOVE",
+  skew: "SKEW",
+  highYield: "HY",
+}
+
+/**
+ * 날짜·등락 표기를 뺀 뒤 원본 수치 하나만 남긴다.
+ * 숫자가 둘 이상이면 다른 숫자를 고르지 않는다.
+ * @param {string} segment
+ * @returns {{ value: number | null, ambiguous: boolean }}
+ */
+function extractSingleLevel(segment) {
+  try {
+    compilePasteRegexes()
+    let text = stripPasteNoise(String(segment ?? "")).replace(/%/g, " ").replace(/,/g, "")
+    const changeAt = text.search(CHANGE_SPLIT_RE)
+    if (changeAt >= 0) text = text.slice(0, changeAt)
+    text = text.trim()
+    if (!text) return { value: null, ambiguous: false }
+
+    const re = /[-+]?\d+(?:\.\d+)?/g
+    /** @type {{ n: number, index: number, signed: boolean }[]} */
+    const tokens = []
+    let m
+    let guard = 0
+    while ((m = re.exec(text)) && guard < MAX_REGEX_ITERATIONS) {
+      guard += 1
+      const n = normalizeNumberToken(m[0])
+      if (n == null) continue
+      tokens.push({ n, index: m.index ?? 0, signed: /^[-+]/.test(m[0]) })
+    }
+    if (!tokens.length) return { value: null, ambiguous: false }
+
+    let kept = tokens
+    if (kept.length > 1 && kept[0].n >= 1 && kept[0].n <= 9 && !kept[0].signed) {
+      const around = text.slice(kept[0].index, kept[0].index + String(Math.trunc(kept[0].n)).length + 2)
+      if (/^\d+\./.test(around)) kept = kept.slice(1)
+    }
+    if (kept.length > 1 && kept[kept.length - 1].signed) kept = kept.slice(0, -1)
+    if (kept.length === 1) return { value: coerceMetricValue(kept[0].n), ambiguous: false }
+    if (kept.length > 1) return { value: null, ambiguous: true }
+    return { value: null, ambiguous: false }
+  } catch {
+    return { value: null, ambiguous: false }
+  }
+}
+
 /**
  * @param {string} line
- * @returns {number | null}
+ * @returns {{ value: number | null, ambiguous: boolean }}
  */
 function extractNinePanicLineValue(line) {
   try {
-    compilePasteRegexes()
     const withoutPrefix = String(line ?? "")
       .trim()
       .replace(NINE_CIRCLED_PREFIX_RE, "")
       .trim()
-    const cleaned = withoutPrefix.replace(/%/g, " ").replace(/,/g, "")
-    const nums = extractRelaxedNumbers(cleaned)
-    if (!nums.length) return null
-    return coerceMetricValue(nums[nums.length - 1].n)
+    return extractSingleLevel(withoutPrefix)
   } catch {
-    return null
+    return { value: null, ambiguous: false }
   }
 }
 
@@ -206,6 +259,8 @@ export function parseNinePanicDeskFormat(text) {
     const tradeDate = dateMatch?.[1] && /^\d{4}-\d{2}-\d{2}$/.test(dateMatch[1]) ? dateMatch[1] : null
 
     const out = Object.fromEntries(METRIC_PASTE_KEYS.map((k) => [k, null]))
+    /** @type {Record<string, string>} */
+    const errorsByKey = {}
     const lines = raw.split(/\r?\n/).map((ln) => ln.trim()).filter(Boolean)
 
     for (const line of lines) {
@@ -215,20 +270,25 @@ export function parseNinePanicDeskFormat(text) {
 
       for (const rule of NINE_PANIC_LINE_RULES) {
         if (!rule.label.test(line)) continue
-        const value = extractNinePanicLineValue(line)
-        if (value == null) break
+        const parsed = extractNinePanicLineValue(line)
+        if (parsed.ambiguous) {
+          if (out[rule.key] == null) {
+            const label = NINE_LINE_LABEL[rule.key] ?? rule.key
+            errorsByKey[rule.key] = `${label} 줄에 숫자가 둘 이상입니다. 원본 수치만 남겨 주세요.`
+          }
+          break
+        }
+        if (parsed.value == null) break
         if (out[rule.key] == null) {
-          out[rule.key] = value
-          logMetricParse(rule.key, value)
+          out[rule.key] = parsed.value
+          delete errorsByKey[rule.key]
+          logMetricParse(rule.key, parsed.value)
         }
         break
       }
     }
 
-    const hitCount = METRIC_PASTE_KEYS.filter((k) => out[k] != null).length
-    if (hitCount < 3) return null
-
-    return { data: out, tradeDate }
+    return { data: out, tradeDate, errors: Object.values(errorsByKey) }
   } catch {
     return null
   }
@@ -242,6 +302,7 @@ export function emptyMetricPasteResult(requiredKeys = []) {
     hitCount: 0,
     ok: true,
     tradeDate: null,
+    errors: [],
   }
 }
 
@@ -570,26 +631,6 @@ function findMetricInText(text, patterns) {
   }
 }
 
-function collectNumbersFromSegment(primarySegment) {
-  const candidates = []
-  try {
-    compilePasteRegexes()
-    const re = new RegExp(NUMBER_TOKEN_RE.source, NUMBER_TOKEN_RE.flags)
-    let m
-    let guard = 0
-    while ((m = safeRegexExec(re, primarySegment)) && guard < MAX_REGEX_ITERATIONS) {
-      guard += 1
-      const n = normalizeNumberToken(m[0] ?? m[1])
-      if (n == null) continue
-      candidates.push({ n, index: m.index ?? 0 })
-      if (!re.global) break
-    }
-  } catch {
-    return []
-  }
-  return candidates
-}
-
 /** 기사형 한 줄 — 매치 위치 이후 구간에서만 숫자 추출 (index 0 fallback 없음) */
 export function extractPrimaryMetricValue(text, fromIndex) {
   try {
@@ -605,33 +646,9 @@ export function extractPrimaryMetricValue(text, fromIndex) {
     primarySegment = stripMetricStatusWords(primarySegment)
     if (!primarySegment) return null
 
-    let candidates = collectNumbersFromSegment(primarySegment)
-    if (!candidates.length) {
-      candidates = extractRelaxedNumbers(primarySegment)
-    }
-    if (!candidates.length) {
-      compilePasteRegexes()
-      const signed = safeRegexExec(
-        new RegExp(SIGNED_NUMBER_RE.source, SIGNED_NUMBER_RE.flags),
-        primarySegment,
-      )
-      if (signed?.[0]) {
-        const n = normalizeNumberToken(signed[0])
-        if (n != null) candidates = [{ n, index: signed.index ?? 0 }]
-      }
-    }
-    if (!candidates.length) return null
-
-    const filtered = candidates.filter((c, i) => {
-      if (i !== 0) return true
-      if (c.n >= 1 && c.n <= 9) {
-        const before = primarySegment.slice(Math.max(0, c.index - 4), c.index + 2)
-        if (/^\d+\.\s*$/.test(before) || /,\s*\d+\./.test(before)) return false
-      }
-      return true
-    })
-
-    return coerceMetricValue((filtered[0] ?? candidates[0])?.n)
+    const level = extractSingleLevel(primarySegment)
+    if (level.ambiguous || level.value == null) return null
+    return level.value
   } catch {
     return null
   }
@@ -725,7 +742,8 @@ function normalizeParseResult(out, requiredKeys, meta = {}) {
     typeof meta.tradeDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(meta.tradeDate)
       ? meta.tradeDate
       : null
-  return { data, missingRequired, hitCount, ok: true, tradeDate }
+  const errors = Array.isArray(meta.errors) ? meta.errors.filter((item) => typeof item === "string" && item) : []
+  return { data, missingRequired, hitCount, ok: errors.length === 0, tradeDate, errors }
 }
 
 /**
@@ -736,7 +754,10 @@ export function parseMetricPasteText(text, requiredKeys = []) {
   try {
     const nine = parseNinePanicDeskFormat(text)
     if (nine) {
-      return normalizeParseResult(nine.data, requiredKeys, { tradeDate: nine.tradeDate })
+      return normalizeParseResult(nine.data, requiredKeys, {
+        tradeDate: nine.tradeDate,
+        errors: nine.errors,
+      })
     }
 
     const source = sanitizeMetricPasteText(text)

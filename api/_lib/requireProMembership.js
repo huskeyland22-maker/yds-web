@@ -31,7 +31,9 @@ export function readBearerToken(req) {
  * @typedef {{
  *   ok: true
  *   uid: string
- *   audience: "pro" | "operator"
+ *   audience: "operator" | "member"
+ *   composedPlan: "free" | "pro" | "internal"
+ *   detailAccess: true
  *   membership: import("./userMembership.js").MembershipResolution
  * } | {
  *   ok: false
@@ -88,7 +90,8 @@ export async function requireProMembership(req, deps = {}) {
     // Ledger PRO or Firebase role=operator → detailAccess. No temporaryOwnerPro bypass.
     const membership = await resolve(identity.uid)
     const access = resolveDetailAccess(membership, identity.claims)
-    if (!access.detailAccess || access.audience === "free") {
+    // detailAccess gates analysis APIs; audience distinguishes operator vs paid/free member.
+    if (!access.detailAccess) {
       return {
         ok: false,
         status: 403,
@@ -96,11 +99,26 @@ export async function requireProMembership(req, deps = {}) {
           error: "pro_required",
           plan: membership.plan,
           reason: membership.reason,
-          audience: "free",
+          audience: access.audience,
         },
       }
     }
-    return { ok: true, uid: identity.uid, audience: access.audience, membership }
+    // Keep ledger membership intact; expose composedPlan so callers do not
+    // mistake operator ledger plan=free for FREE product tier.
+    const composedPlan =
+      access.audience === "operator"
+        ? "internal"
+        : membership.plan === "pro"
+          ? "pro"
+          : "free"
+    return {
+      ok: true,
+      uid: identity.uid,
+      audience: access.audience,
+      composedPlan,
+      detailAccess: true,
+      membership,
+    }
   } catch (e) {
     if (e instanceof MembershipLookupError && e.code === "supabase_not_configured") {
       return { ok: false, status: 503, body: { error: "supabase_not_configured" } }

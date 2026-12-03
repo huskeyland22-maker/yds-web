@@ -7,10 +7,13 @@ import {
   adaptEngineResultToUi,
   adaptResearchSnapshotToUi,
   assertNoHyBbbLeak,
+  buildCollectionHealth,
+  buildLicenseSafeDataCompleteness,
   buildPreparingSnapshot,
   UI_FEED_STATUS,
 } from "./uiAdapter.js"
 import { computeCciAt } from "./engine.js"
+import { licenseSafeBundleToEngineShape } from "./licenseSafeSnapshotBuilder.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, "../..")
@@ -120,5 +123,143 @@ describe("credit-cycle ui adapter", () => {
     const dto = adaptEngineResultToUi(null)
     assert.equal(dto.feedStatus, UI_FEED_STATUS.PREPARING)
     assert.equal(dto.cci, null)
+    assert.ok(dto.dataCompleteness)
+    assert.equal(dto.dataCompleteness.missingCount, 5)
+    assert.equal(dto.collectionHealth, null)
+  })
+
+  it("P3 completeness aggregates license_safe only; ignores HY/BBB", () => {
+    const dc = buildLicenseSafeDataCompleteness([
+      { id: "sloos", label: "SLOOS", quality: "STALE", frequency: "quarterly" },
+      { id: "cpff", label: "CPFF", quality: "VALID", frequency: "daily" },
+      { id: "bank", label: "Bank", quality: "DELAYED", frequency: "quarterly" },
+      { id: "cre", label: "CRE", quality: "MISSING", frequency: "quarterly" },
+      { id: "corp_delinq", label: "Corp", quality: "VALID", frequency: "quarterly" },
+      { id: "hy", label: "HY", quality: "STALE", frequency: "daily" },
+      { id: "bbb", label: "BBB", quality: "MISSING", frequency: "daily" },
+    ])
+    assert.equal(dc.staleCount, 1)
+    assert.equal(dc.delayedCount, 1)
+    assert.equal(dc.missingCount, 1)
+    assert.deepEqual(dc.staleIndicators, ["SLOOS"])
+    assert.equal(dc.quarterlyStale, true)
+    assert.equal(dc.dailyStale, false)
+    assert.equal(dc.staleWeightShare, Number((0.2 / 0.65).toFixed(4)))
+  })
+
+  it("license-safe snapshot path exposes observation/quality without changing CCI", async () => {
+    const raw = await readFile(
+      path.join(root, "vite-project/public/credit-cycle/license-safe-snapshots.json"),
+      "utf8",
+    )
+    const snap = JSON.parse(raw)
+    const shaped = licenseSafeBundleToEngineShape(snap)
+    const dto = adaptEngineResultToUi(shaped, {
+      feedStatus: UI_FEED_STATUS.LICENSE_SAFE_LOCAL,
+    })
+    assert.equal(dto.cci, snap.latest.cci_score == null ? null : Number(Number(snap.latest.cci_score).toFixed(1)))
+    assert.ok(dto.dataCompleteness)
+    assert.equal(dto.dataCompleteness.productIndicatorIds.length, 5)
+    assert.ok(!dto.dataCompleteness.productIndicatorIds.includes("hy"))
+    const bankScore = snap.latest.indicator_scores.find((s) => s.indicator_code === "bank")
+    const bank = dto.indicators.find((i) => i.id === "bank")
+    assert.ok(bank)
+    assert.equal(bank.observationDate, bankScore?.observation_date || null)
+    assert.equal(bank.releaseDate, bankScore?.release_date || null)
+    assert.equal(bank.freshnessStatus, bankScore?.quality_status)
+    assert.equal(bank.freshnessStatus, bank.quality)
+    assert.ok(assertNoHyBbbLeak(dto))
+    assert.equal(dto.collectionHealth, null)
+    if (bank.quality === "STALE") {
+      assert.ok(dto.dataCompleteness.staleCount >= 1)
+      assert.ok(dto.dataCompleteness.quarterlyStale)
+    }
+  })
+
+  it("collection health: CACHE_ONLY for local feeds; no OK from retrievedAt/LIVE alone", () => {
+    const inventory = {
+      indicators: {
+        bank: { id: "bank", licenseRestricted: false, retrievedAt: "2026-10-01T12:00:00Z" },
+        cpff: { id: "cpff", licenseRestricted: false, retrievedAt: "2026-10-02T08:00:00Z" },
+        hy: { id: "hy", licenseRestricted: true, retrievedAt: "2026-10-03T00:00:00Z" },
+      },
+    }
+
+    const cacheOnly = buildCollectionHealth(inventory, UI_FEED_STATUS.LOCAL_CACHE)
+    assert.equal(cacheOnly.collectionStatus, "CACHE_ONLY")
+    assert.equal(cacheOnly.lastSuccessfulFetchAt, "2026-10-02T08:00:00Z")
+    assert.equal(cacheOnly.collectionError, null)
+
+    const licenseSafeLocal = buildCollectionHealth(
+      inventory,
+      UI_FEED_STATUS.LICENSE_SAFE_LOCAL,
+    )
+    assert.equal(licenseSafeLocal.collectionStatus, "CACHE_ONLY")
+
+    const live = buildCollectionHealth(inventory, UI_FEED_STATUS.LIVE)
+    assert.equal(live.collectionStatus, "UNKNOWN")
+    assert.equal(live.lastSuccessfulFetchAt, null)
+
+    const staging = buildCollectionHealth(inventory, UI_FEED_STATUS.STAGING_API)
+    assert.equal(staging.collectionStatus, "UNKNOWN")
+    assert.equal(staging.lastSuccessfulFetchAt, null)
+
+    assert.equal(buildCollectionHealth(null, UI_FEED_STATUS.LIVE), null)
+    assert.equal(
+      buildCollectionHealth({ indicators: {} }, UI_FEED_STATUS.LIVE),
+      null,
+    )
+  })
+
+  it("collection health: FAILED only with explicit failure metadata; never invent OK", () => {
+    const failed = buildCollectionHealth(
+      {
+        collectionStatus: "FAILED",
+        collectionError: "fred_timeout",
+        indicators: {
+          bank: { id: "bank", licenseRestricted: false, retrievedAt: "2026-10-01T12:00:00Z" },
+        },
+      },
+      UI_FEED_STATUS.LIVE,
+    )
+    assert.equal(failed.collectionStatus, "FAILED")
+    assert.equal(failed.collectionError, "fred_timeout")
+    assert.equal(failed.lastSuccessfulFetchAt, null)
+
+    const errorOnly = buildCollectionHealth(
+      { collectionError: "disk_read_error", indicators: {} },
+      UI_FEED_STATUS.LOCAL_CACHE,
+    )
+    assert.equal(errorOnly.collectionStatus, "FAILED")
+    assert.equal(errorOnly.collectionError, "disk_read_error")
+
+    // No live success metadata in current inventory path → OK must not appear.
+    const statuses = [
+      buildCollectionHealth(
+        {
+          indicators: {
+            bank: { id: "bank", licenseRestricted: false, retrievedAt: "2026-01-01T00:00:00Z" },
+          },
+        },
+        UI_FEED_STATUS.LIVE,
+      ),
+      buildCollectionHealth(
+        {
+          indicators: {
+            bank: { id: "bank", licenseRestricted: false, retrievedAt: "2026-01-01T00:00:00Z" },
+          },
+        },
+        UI_FEED_STATUS.STAGING_API,
+      ),
+      buildCollectionHealth(
+        {
+          indicators: {
+            bank: { id: "bank", licenseRestricted: false, retrievedAt: "2026-01-01T00:00:00Z" },
+          },
+        },
+        UI_FEED_STATUS.LOCAL_CACHE,
+      ),
+    ].map((h) => h?.collectionStatus)
+    assert.ok(!statuses.includes("OK"))
   })
 })

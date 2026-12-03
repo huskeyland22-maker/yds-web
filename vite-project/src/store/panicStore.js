@@ -89,6 +89,19 @@ function isCompletePanicData(payload) {
   return CORE_REQUIRED_KEYS.every((key) => payload[key] !== undefined && payload[key] !== null)
 }
 
+/** 최신값·점수 신뢰성 판정용 — 메트릭 필터에서 지우지 않는다. */
+const TRUST_META_KEYS = [
+  "__isStale",
+  "__meta",
+  "__fetchSource",
+  "__fetchUrl",
+  "__serveSources",
+  "__emergency",
+  "__fetchedAt",
+  "isStale",
+  "source",
+]
+
 function filterDefinedFields(input) {
   if (!input || typeof input !== "object") return {}
   const allowed = [...METRIC_KEYS, "updatedAt", "accessTier", "manualFinalScore", "manualSentiment", "manualTrend"]
@@ -98,6 +111,9 @@ function filterDefinedFields(input) {
     if (value !== undefined && value !== null && value !== "-") {
       out[key] = value
     }
+  }
+  for (const key of TRUST_META_KEYS) {
+    if (input[key] !== undefined) out[key] = input[key]
   }
   return out
 }

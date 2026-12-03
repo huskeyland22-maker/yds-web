@@ -74,11 +74,23 @@ export function scoreCnnV2(fg) {
   return clamp(100 - f, 0, 100)
 }
 
+/** 클라이언트 resolveHomePutCallDisplay / isValidPutCallRatio 와 동일 게이트 */
+const PUT_CALL_RATIO_MIN = 0.35
+const PUT_CALL_RATIO_MAX = 2.5
+
+function isValidPutCallRatio(pc) {
+  const x = toNum(pc)
+  if (!Number.isFinite(x)) return false
+  return x >= PUT_CALL_RATIO_MIN && x <= PUT_CALL_RATIO_MAX
+}
+
 /**
  * Panic Index V2 — Cboe Total Put/Call
  * ≤0.92→0 · 0.92~1.14→0~50 · 1.14~1.39→50~100 · ≥1.39→100
+ * 비율 게이트(0.35~2.5) 밖은 점수 입력 제외 (÷10 보정 없음).
  */
 export function scoreTotalPutCallV2(pc) {
+  if (!isValidPutCallRatio(pc)) return null
   const x = toNum(pc)
   if (!Number.isFinite(x)) return null
   const lo = 0.92

@@ -41,9 +41,10 @@ import PanicIndexValidationPage from "./pages/PanicIndexValidationPage.jsx"
 import CurrentMarketAnalysisPage from "./pages/CurrentMarketAnalysisPage.jsx"
 import CreditCyclePage from "./pages/CreditCyclePage.jsx"
 import MenuHubPage from "./pages/MenuHubPage.jsx"
-import DailyBottomBuyPage from "./pages/DailyBottomBuyPage.jsx"
+import BuyStrategyPage from "./pages/BuyStrategyPage.jsx"
+import ResearchValidationPage from "./pages/ResearchValidationPage.jsx"
+import AiInsightPage from "./pages/AiInsightPage.jsx"
 import DbbProspectiveV12Page from "./pages/DbbProspectiveV12Page.jsx"
-import EquityDailyBottomBuyPage from "./pages/EquityDailyBottomBuyPage.jsx"
 import OperatingJournalPage from "./pages/OperatingJournalPage.jsx"
 import LeverageAdjustmentPage from "./pages/LeverageAdjustmentPage.jsx"
 import PerformanceCenterPage from "./pages/PerformanceCenterPage.jsx"
@@ -512,7 +513,6 @@ function googleLoginFailureAlertMessage(code) {
   return code ? `로그인에 실패했습니다 (${code})` : "로그인에 실패했습니다"
 }
 
-
 /** Google OAuth provider that always shows the account chooser (no silent prior-account reuse). */
 function createGoogleAuthProvider() {
   const provider = new GoogleAuthProvider()
@@ -644,13 +644,16 @@ function App() {
     [parsedData],
   )
 
+  const parseErrors = Array.isArray(parseResult?.errors) ? parseResult.errors : []
+
   const inputReady = useMemo(() => {
     try {
+      if (parseErrors.length > 0) return false
       return REQUIRED_KEYS.every((key) => coerceMetricValue(parsedData?.[key]) != null)
     } catch {
       return false
     }
-  }, [parsedData])
+  }, [parsedData, parseErrors])
 
   const resetAiReportInput = useCallback(() => {
     setInputText("")
@@ -953,24 +956,30 @@ function App() {
 
   useEffect(() => {
     if (!isPanicHubEnabled()) return undefined
+    let stopped = false
+    let refreshing = false
+    const refreshLatest = async () => {
+      if (stopped || refreshing) return
+      refreshing = true
+      try {
+        const store = useAppDataStore.getState()
+        await store.loadCycleLatestSnapshot({ force: true })
+        await store.loadDeskMetricSources()
+      } finally {
+        refreshing = false
+      }
+    }
+    void refreshLatest()
     const unsub = subscribePanicHubRealtime({
       onChange: (evt) => {
         const table = evt?.table ?? "panic_index_history"
         logRealtime("postgres_change", { table })
         useAppDataStore.getState().markRealtimeEvent()
-        void (async () => {
-          const store = useAppDataStore.getState()
-          await store.loadCycleLatestSnapshot({ force: true })
-          await store.loadCycleHistoryBundle({
-            limit: 500,
-            force: true,
-            isPro: store.membershipIsPro === true,
-          })
-          await store.loadDeskMetricSources()
-        })()
+        void refreshLatest()
       },
     })
     return () => {
+      stopped = true
       try {
         unsub()
       } catch {
@@ -1523,13 +1532,20 @@ function App() {
                 </SectionErrorBoundary>
               }
             />
-            <Route path="/buy-strategy" element={<Navigate to="/daily-bottom-buy" replace />} />
+            <Route
+              path="/buy-strategy"
+              element={
+                <SectionErrorBoundary label="저점 매수 전략">
+                  <BuyStrategyPage />
+                </SectionErrorBoundary>
+              }
+            />
             <Route path="/panic-fear-buy" element={<Navigate to="/market-analysis" replace />} />
             <Route
               path="/strategy-validation"
               element={
-                <SectionErrorBoundary label="전략 검증">
-                  <MenuHubPage hubId="strategy-validation" />
+                <SectionErrorBoundary label="연구·검증">
+                  <ResearchValidationPage />
                 </SectionErrorBoundary>
               }
             />
@@ -1537,15 +1553,15 @@ function App() {
               path="/ai-insight"
               element={
                 <SectionErrorBoundary label="AI 투자 인사이트">
-                  <MenuHubPage hubId="ai-insight" />
+                  <AiInsightPage />
                 </SectionErrorBoundary>
               }
             />
             <Route
               path="/daily-bottom-buy"
               element={
-                <SectionErrorBoundary label="일상 조정 매수">
-                  <DailyBottomBuyPage />
+                <SectionErrorBoundary label="저점 매수 전략">
+                  <BuyStrategyPage />
                 </SectionErrorBoundary>
               }
             />
@@ -1560,8 +1576,8 @@ function App() {
             <Route
               path="/equity-daily-bottom-buy"
               element={
-                <SectionErrorBoundary label="개별 종목 조정 매수">
-                  <EquityDailyBottomBuyPage />
+                <SectionErrorBoundary label="개별 종목 저점 매수">
+                  <BuyStrategyPage initialTab="equity" />
                 </SectionErrorBoundary>
               }
             />
@@ -1922,7 +1938,7 @@ function App() {
               <div className="min-w-0">
                 <h3 className="m-0 text-[15px] font-semibold tracking-tight text-slate-50">시장 지표 입력</h3>
                 <p className="m-0 mt-1 text-[11px] leading-snug text-slate-500">
-                  Panic Index 핵심 3지표 — VIX(네이버) · CNN Fear &amp; Greed · Cboe Total P/C. 숫자만 추출합니다.
+                  VIX · CNN Fear &amp; Greed · Cboe Total P/C. Put/Call은 Cboe 원본 비율만 입력합니다. 예: 0.89
                 </p>
               </div>
               <button
@@ -2023,21 +2039,41 @@ function App() {
                   ? `핵심 ${parsedFieldCount}/3 입력`
                   : "입력 대기"}
               </span>
-              {inputText.trim() && missingRequired.length > 0 ? (
+              {inputText.trim() && (missingRequired.length > 0 || parseErrors.length > 0) ? (
                 <span className="text-amber-200/80">
-                  누락: {missingRequired.map((k) => FIELD_LABELS[k] ?? k).join(", ")}
+                  누락: {missingRequired.map((k) => FIELD_LABELS[k] ?? k).join(", ") || "확인 필요"}
                 </span>
               ) : inputText.trim() ? (
                 <span className="text-emerald-500/75">반영 준비됨</span>
               ) : null}
             </div>
 
-            {inputError ? (
+            {inputText.trim() ? (
+              <ul
+                className="mt-1.5 shrink-0 list-none space-y-1 rounded-md border border-white/[0.06] bg-black/20 px-2 py-1.5 font-mono text-[11px] text-slate-300"
+                aria-label="파싱 결과"
+              >
+                {METRIC_DEFS.map(({ key, label }) => {
+                  const display = formatMetricValueForDisplay(parsedData?.[key])
+                  const ok = display !== "—"
+                  return (
+                    <li key={key} className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">{label}</span>
+                      <span className={ok ? "tabular-nums text-slate-100" : "text-amber-200/80"}>
+                        {ok ? display : "확인 필요"}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : null}
+
+            {inputError || parseErrors.length > 0 ? (
               <div
                 className="mt-2 shrink-0 whitespace-pre-wrap break-words border-l-2 border-rose-400/70 bg-rose-500/[0.07] py-2 pl-2.5 pr-2 font-mono text-[11px] leading-snug text-rose-100/95"
                 role="alert"
               >
-                {inputError}
+                {parseErrors.length > 0 ? parseErrors.join("\n") : inputError}
               </div>
             ) : null}
 

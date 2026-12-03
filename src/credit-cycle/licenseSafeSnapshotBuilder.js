@@ -226,8 +226,16 @@ export function licenseSafeBundleToEngineShape(bundle) {
         id: s.indicator_code,
         score: s.indicator_score,
         quality: s.quality_status,
-        lastObservationDate: s.observation_date,
+        lastObservationDate: s.observation_date || null,
+        lastReleaseDate: s.release_date || null,
         lastValue: s.raw_value,
+        freshness: s.quality_status
+          ? {
+              status: s.quality_status,
+              releaseDate: s.release_date || null,
+              reason: s.freshness_reason || null,
+            }
+          : null,
         detail: null,
       })),
     licenseRestrictedIndicators: ["hy", "bbb"],

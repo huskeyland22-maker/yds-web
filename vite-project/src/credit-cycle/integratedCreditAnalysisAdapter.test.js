@@ -19,14 +19,24 @@ const SAMPLE_CORE = {
       size_divergence: 15,
     },
     feature_scores_by_id: {
-      CREDIT_SUPPLY_SLOOS_CI_STANDARDS_LARGE_MEDIUM: { score: 64, status: "OK", n: 40 },
-      CREDIT_SUPPLY_SLOOS_CI_STANDARDS_SMALL: { score: 49, status: "OK", n: 40 },
-      CREDIT_SUPPLY_SLOOS_CI_DEMAND_LARGE_MEDIUM: { score: 24, status: "OK", n: 40 },
-      CREDIT_SUPPLY_SLOOS_CI_DEMAND_SMALL: { score: 31, status: "OK", n: 40 },
-      CREDIT_QUANTITY_H8_CI_LOANS_SA: { score: 22, status: "OK", n: 522 },
-      CREDIT_QUANTITY_H8_CI_YOY_52W: { score: 24, status: "OK", n: 522 },
-      CREDIT_REALIZED_CI_DELINQUENCY_SA: { score: 69, status: "OK", n: 40 },
-      CREDIT_REALIZED_CI_CHARGEOFF_SA: { score: 93, status: "OK", n: 40 },
+      CREDIT_SUPPLY_SLOOS_CI_STANDARDS_LARGE_MEDIUM: {
+        score: 64,
+        status: "OK",
+        n: 40,
+        observation_date: "2026-06-30",
+        observation_value: 5.4,
+        rights_status: "RIGHTS_CONDITIONAL",
+        quality_status: "NON_STRICT_PIT",
+        calibration_status: "NOT_CALIBRATED",
+        source: "Federal Reserve Board (DDP/HTML)",
+      },
+      CREDIT_SUPPLY_SLOOS_CI_STANDARDS_SMALL: { score: 49, status: "OK", n: 40, observation_date: "2026-06-30", observation_value: 4.1 },
+      CREDIT_SUPPLY_SLOOS_CI_DEMAND_LARGE_MEDIUM: { score: 24, status: "OK", n: 40, observation_date: "2026-06-30", observation_value: -2.0 },
+      CREDIT_SUPPLY_SLOOS_CI_DEMAND_SMALL: { score: 31, status: "OK", n: 40, observation_date: "2026-06-30", observation_value: -1.5 },
+      CREDIT_QUANTITY_H8_CI_LOANS_SA: { score: 22, status: "OK", n: 522, observation_date: "2026-06-25", observation_value: 0.0012 },
+      CREDIT_QUANTITY_H8_CI_YOY_52W: { score: 24, status: "OK", n: 522, observation_date: "2026-06-25", observation_value: 3.21 },
+      CREDIT_REALIZED_CI_DELINQUENCY_SA: { score: 69, status: "OK", n: 40, observation_date: "2026-06-30", observation_value: 1.12 },
+      CREDIT_REALIZED_CI_CHARGEOFF_SA: { score: 93, status: "OK", n: 40, observation_date: "2026-06-30", observation_value: 0.45 },
     },
     conflict_flags: [{ code: "SUPPLY_QUANTITY_CONFLICT", additive: false }],
     coverage: { domains: { supply: true, quantity: true, realized: true } },
@@ -92,6 +102,10 @@ describe("integratedCreditAnalysisAdapter", () => {
     expect(integrated.domains.DS.features).toHaveLength(4)
     expect(integrated.domains.DQ.features).toHaveLength(2)
     expect(integrated.domains.DR.features).toHaveLength(2)
+    expect(integrated.domains.DS.features[0].observation_value).toBe(5.4)
+    expect(integrated.domains.DS.features[0].observation_date).toBe("2026-06-30")
+    expect(integrated.domains.DS.features[0].rights_status).toBe("RIGHTS_CONDITIONAL")
+    expect(integrated.domains.DS.features[0].calibration_status).toBe("NOT_CALIBRATED")
     expect(integrated.weakest_domain.id).toBe("DR")
     expect(integrated.cci_reference.cci).toBe(39)
     expect(integrated.checklist).toHaveLength(6)
@@ -102,11 +116,21 @@ describe("integratedCreditAnalysisAdapter", () => {
     expect(view.gauge.score).toBe(60)
     expect(view.gauge.stageLabel).toMatch(/미보정/)
     expect(view.tableRows).toHaveLength(4)
-    expect(view.summary.some((s) => s.id === "lambda" && s.valueText === "0")).toBe(true)
+    expect(view.summary.some((s) => s.id === "liquidity_sep")).toBe(true)
+    expect(view.gauge.footnotes.join(" ")).not.toMatch(/λ=0/)
+    expect(view.stagingNote).not.toMatch(/RIGHTS_CONDITIONAL/)
     expect(view.diagramSteps.every((s) => s.active === false)).toBe(true)
     expect(view.coreHistoryPoints.length).toBe(2)
     expect(view.dateSplit.core_observation).toBe("2026-06-30")
     expect(view.dateSplit.sofr_observation).toBe("2026-11-24")
-    expect(view.liquidityGuide?.on_rrp?.cannot_alone).toMatch(/rrp_decline/)
+    expect(view.liquidityGuide?.on_rrp?.cannot_alone).toMatch(/잔액 감소|rrp_decline/)
+    const stdRow = view.indicators.find(
+      (i) => i.id === "CREDIT_SUPPLY_SLOOS_CI_STANDARDS_LARGE_MEDIUM",
+    )
+    expect(stdRow.valueKind).toBe("BOARD_OBSERVATION")
+    expect(stdRow.valueDisplay).toBe("5.4")
+    expect(stdRow.riskScore).toBe(64)
+    expect(stdRow.rightsStatus).toBe("RIGHTS_CONDITIONAL")
+    expect(stdRow.calibrationStatus).toBe("NOT_CALIBRATED")
   })
 })

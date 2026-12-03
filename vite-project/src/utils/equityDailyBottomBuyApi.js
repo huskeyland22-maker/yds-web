@@ -28,9 +28,30 @@ export function applyEquityDailyBottomBuyAccess(payload, isPro) {
 export async function fetchEquityDailyBottomBuy(symbol, { signal } = {}) {
   const url = withNoStoreQuery(`${API_PATH}?symbol=${encodeURIComponent(symbol)}`)
   const headers = await withOptionalBearerAuth(LIVE_JSON_GET_INIT.headers)
-  const res = await fetch(url, { ...LIVE_JSON_GET_INIT, headers, signal })
+  let res
+  try {
+    res = await fetch(url, { ...LIVE_JSON_GET_INIT, headers, signal })
+  } catch {
+    return {
+      ok: false,
+      access: "summary",
+      error: "provider_unreachable",
+      message: "원천 API 오류",
+      universe: [],
+      view: null,
+    }
+  }
   if (!res.ok) {
-    return { ok: false, access: "summary", message: "데이터 준비 중", universe: [], view: null }
+    const isService = res.status === 503 || res.status >= 500
+    return {
+      ok: false,
+      access: "summary",
+      error: isService ? "provider_error" : "http_error",
+      message: isService ? "원천 API 오류" : "데이터 없음",
+      httpStatus: res.status,
+      universe: [],
+      view: null,
+    }
   }
   return res.json()
 }

@@ -133,6 +133,8 @@ export function coalesceLatestMetrics(...sources) {
  * }} input
  */
 export function resolveLatestMetrics(input = {}) {
+  const hubStatus = input.panicMetrics?.latestStatus
+  if (hubStatus === "NO_DATA" || hubStatus === "ERROR") return null
   const hub = panicDataFromHubMetrics(input.panicMetrics)
   const history = panicDataFromHistoryApiRow(input.latestHistory)
   const cycleFromRows =

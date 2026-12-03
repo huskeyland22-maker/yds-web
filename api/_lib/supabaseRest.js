@@ -10,6 +10,7 @@ import {
   finalizePanicMetricRows,
   logPanicInsertPayloadTable,
 } from "./panicNumeric.js"
+import { assertPanicStagingWriteAllowed } from "./panicStagingWriteGuard.js"
 
 function getSupabaseConfig() {
   const url = String(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "")
@@ -78,11 +79,29 @@ export async function supabaseRest(pathQuery, opts = {}) {
       ? prepareSupabaseBody(pathQuery, opts.body)
       : opts.body
 
+  const pathStr = String(pathQuery || "")
+  const isMutating = method !== "GET" && method !== "HEAD"
+  const isPanicTableWrite =
+    isMutating &&
+    (pathStr.startsWith("panic_metrics") ||
+      pathStr.startsWith("panic_index_history") ||
+      pathStr.startsWith("panic_history_v2") ||
+      pathStr.startsWith("market_cycle_history") ||
+      pathStr.startsWith("latest_panic_metrics"))
+
+  if (isPanicTableWrite) {
+    const gate = assertPanicStagingWriteAllowed(process.env)
+    if (!gate.ok) {
+      const err = new Error(`panic_staging_write_blocked:${gate.reason || "denied"}`)
+      err.code = gate.reason || "panic_staging_write_blocked"
+      err.stage = "panic_staging_write_guard"
+      err.statusCode = 403
+      throw err
+    }
+  }
+
   const isPanicMetricsWrite =
-    String(pathQuery).startsWith("panic_metrics") &&
-    method !== "GET" &&
-    method !== "HEAD" &&
-    preparedBody !== undefined
+    pathStr.startsWith("panic_metrics") && isMutating && preparedBody !== undefined
 
   if (isPanicMetricsWrite) {
     console.log("INSERT_START", { path: pathQuery, method })

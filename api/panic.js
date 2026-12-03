@@ -6,15 +6,9 @@
  *
  * backfill: CRON_SECRET (verifyCronRequest) 필수 · POST only · membership PRO로는 불가
  */
-import {
-  handlePanicModeBackfill,
-  handlePanicModeHistory,
-  handlePanicModeHistoryLatest,
-  handlePanicModeLatest,
-  handlePanicModeUpdate,
-  handlePanicModeV2History,
-  panicNoStore,
-} from "./_lib/panicApiHandlers.js"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { authorizePanicBackfillRequest } from "./_lib/panicBackfillAccess.js"
 import {
   requireProMembership,
@@ -23,6 +17,47 @@ import {
 
 /** History / V2 series power PRO-only charts — latest stays FREE for score UI. */
 const PRO_PANIC_MODES = new Set(["history", "v2", "v2history"])
+
+/** Local 5199 reads the mobile production site. Writes stay on the Staging handler. */
+const PRODUCTION_PANIC_READ_ORIGIN = "https://yds-web-kappa.vercel.app"
+
+export function localStagingPanicReadEnabled(req) {
+  const vercelEnv = String(process.env.VERCEL_ENV || "").trim().toLowerCase()
+  if (vercelEnv === "preview" || vercelEnv === "production") return false
+  const host = String(req?.headers?.host || req?.headers?.["x-forwarded-host"] || "")
+    .split(",")[0]
+    .trim()
+    .split(":")[0]
+    .toLowerCase()
+  if (host !== "localhost" && host !== "127.0.0.1") return false
+  const raw = String(process.env.PANIC_STAGING_MODE || process.env.VITE_PANIC_STAGING_MODE || "")
+    .trim()
+    .toLowerCase()
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on"
+}
+
+async function proxyProductionPanicRead(res, mode) {
+  const upstreamMode = mode === "historylatest" ? "history-latest" : "latest"
+  const upstream = await fetch(
+    `${PRODUCTION_PANIC_READ_ORIGIN}/api/panic?mode=${upstreamMode}`,
+    { method: "GET", headers: { accept: "application/json" } },
+  )
+  const text = await upstream.text()
+  res.status(upstream.status)
+  res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json; charset=utf-8")
+  res.setHeader("Cache-Control", "no-store")
+  res.end(text)
+}
+
+/**
+ * Task 208 — mtime-bust handler import so local Vite Staging middleware
+ * picks up probe-isolation changes without restarting the Vite process.
+ */
+async function loadPanicHandlers() {
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "_lib", "panicApiHandlers.js")
+  const t = fs.statSync(file).mtimeMs
+  return import(`${pathToFileURL(file).href}?mtime=${t}`)
+}
 
 /** @param {string} raw */
 function normalizeMode(raw) {
@@ -49,6 +84,16 @@ function resolveMode(req) {
 }
 
 export default async function handler(req, res) {
+  const {
+    handlePanicModeBackfill,
+    handlePanicModeHistory,
+    handlePanicModeHistoryLatest,
+    handlePanicModeLatest,
+    handlePanicModeUpdate,
+    handlePanicModeV2History,
+    panicNoStore,
+  } = await loadPanicHandlers()
+
   panicNoStore(res)
   const mode = resolveMode(req)
 
@@ -67,6 +112,10 @@ export default async function handler(req, res) {
           res.status(405).json({ ok: false, error: "method_not_allowed", mode })
           return
         }
+        if (localStagingPanicReadEnabled(req)) {
+          await proxyProductionPanicRead(res, mode)
+          return
+        }
         await handlePanicModeLatest(req, res)
         return
 
@@ -81,6 +130,10 @@ export default async function handler(req, res) {
       case "historylatest":
         if (req.method !== "GET") {
           res.status(405).json({ ok: false, error: "method_not_allowed", mode })
+          return
+        }
+        if (localStagingPanicReadEnabled(req)) {
+          await proxyProductionPanicRead(res, mode)
           return
         }
         await handlePanicModeHistoryLatest(req, res)
