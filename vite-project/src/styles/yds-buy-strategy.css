@@ -610,6 +610,16 @@
   padding-top: 0;
 }
 
+.yds-bs__table td.is-down {
+  color: #f87171;
+  font-variant-numeric: tabular-nums;
+}
+
+.yds-bs__table td.is-up {
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
 .yds-bs__muted {
   color: var(--bs-muted);
   font-size: 0.86rem;

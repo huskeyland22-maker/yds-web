@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { fetchPanicHubLatestOptional, fetchPanicIndexLatest } from "../config/api.js"
+import { fetchPanicHubLatestOptional, fetchPublicPanicHistoryLatest } from "../config/api.js"
 import { useAppDataStore } from "../store/appDataStore.js"
 import { usePanicStore } from "../store/panicStore.js"
 import { mergeCycleRows, panicDataFromCycleRow } from "../utils/cycleHistoryUtils.js"
@@ -64,7 +64,7 @@ export function useBuyStrategyPanicData() {
 
   useEffect(() => {
     let cancelled = false
-    fetchPanicIndexLatest()
+    fetchPublicPanicHistoryLatest()
       .then((row) => {
         if (!cancelled && row) setPublicHistoryRow(row)
       })
@@ -78,8 +78,9 @@ export function useBuyStrategyPanicData() {
 
   const history = useMemo(() => {
     const stored = resolveCycleHistoryRows(mergeCycleRows(storeRows ?? [], []))
-    if (stored.length || !publicHistoryRow) return stored
-    return resolveCycleHistoryRows(historyRowsToCycleRows([publicHistoryRow]))
+    if (!publicHistoryRow) return stored
+    const publicRows = resolveCycleHistoryRows(historyRowsToCycleRows([publicHistoryRow]))
+    return mergeCycleRows(stored, publicRows)
   }, [storeRows, publicHistoryRow])
   const latestCycleRow = useMemo(() => latestCollectedHistoryRow(history), [history])
 

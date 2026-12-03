@@ -14,7 +14,16 @@ import {
   fetchEquityDailyBottomBuy,
 } from "../../utils/equityDailyBottomBuyApi.js"
 import { selectEquityBuyCandidates } from "../../utils/equityDailyBottomBuyCandidates.js"
+import { fetchUsStockIndicatorsBatch } from "../../utils/stockIndicatorsApi.js"
+import { formatOneMonthReturn, oneMonthCloseReturnPct } from "../../utils/oneMonthCloseReturn.js"
 import { useMembership } from "../../context/MembershipContext.jsx"
+
+function returnTone(label) {
+  if (!label || label === "—") return ""
+  if (String(label).startsWith("-")) return "is-down"
+  if (String(label).startsWith("+")) return "is-up"
+  return ""
+}
 
 function signalMeta(count, ok) {
   if (!ok || count == null) return { id: "wait", label: "대기", pill: "wait" }
@@ -45,6 +54,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
   const [equityState, setEquityState] = useState("loading")
   const [creditModel, setCreditModel] = useState(null)
   const [creditState, setCreditState] = useState("loading")
+  const [returnBySymbol, setReturnBySymbol] = useState({})
 
   useEffect(() => {
     if (!authReady || membershipLoading) return undefined
@@ -139,6 +149,36 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     }
   }, [])
 
+  const returnSymbols = useMemo(() => {
+    const etf = (Array.isArray(etfPayload?.all) ? etfPayload.all : []).map((card) => card?.symbol)
+    const equity = (Array.isArray(equityViews) ? equityViews : []).map((view) => view?.symbol)
+    return [...new Set([...etf, ...equity].map((symbol) => String(symbol || "").trim()).filter(Boolean))]
+  }, [etfPayload, equityViews])
+
+  useEffect(() => {
+    if (!returnSymbols.length) return undefined
+    const ctrl = new AbortController()
+    let cancelled = false
+    fetchUsStockIndicatorsBatch({ codes: returnSymbols.slice(0, 40), signal: ctrl.signal })
+      .then((batch) => {
+        if (cancelled) return
+        const next = {}
+        for (const symbol of returnSymbols) {
+          const row = batch?.results?.[symbol]
+          next[symbol] = oneMonthCloseReturnPct(row?.chart?.bars)
+        }
+        setReturnBySymbol(next)
+      })
+      .catch((err) => {
+        if (cancelled || err?.name === "AbortError") return
+        setReturnBySymbol({})
+      })
+    return () => {
+      cancelled = true
+      ctrl.abort()
+    }
+  }, [returnSymbols])
+
   const etfRows = useMemo(() => {
     const all = Array.isArray(etfPayload?.all) ? etfPayload.all : []
     return all.map((card) => {
@@ -150,9 +190,10 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
         theme: card.themeShort || card.theme || card.sector || "—",
         dbb: ok && Number.isFinite(count) ? `${count}/4` : "—",
         signal: sig,
+        returnLabel: formatOneMonthReturn(returnBySymbol[card.symbol]),
       }
     })
-  }, [etfPayload])
+  }, [etfPayload, returnBySymbol])
 
   const etfStrong = useMemo(() => etfRows.filter((r) => r.signal.id === "strong"), [etfRows])
   const etfZone = useMemo(() => etfRows.filter((r) => r.signal.id === "zone"), [etfRows])
@@ -175,9 +216,10 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
         sector: view.group || view.sector || "—",
         dbb: ok && Number.isFinite(count) ? `${count}/4` : "—",
         signal: sig,
+        returnLabel: formatOneMonthReturn(returnBySymbol[view.symbol]),
       }
     })
-  }, [equityViews])
+  }, [equityViews, returnBySymbol])
 
   const equityCandidates = useMemo(() => {
     const list = Array.isArray(equityViews) ? equityViews : []
@@ -386,6 +428,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
               meta: row.theme,
               dbb: row.dbb,
               signal: row.signal,
+              returnLabel: row.returnLabel,
             }))}
             nameLabel="티커"
             metaLabel="테마"
@@ -425,6 +468,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
               meta: row.sector,
               dbb: row.dbb,
               signal: row.signal,
+              returnLabel: row.returnLabel,
             }))}
             nameLabel="종목"
             metaLabel="섹터"
@@ -497,7 +541,7 @@ function SignalTable({ rows, nameLabel, metaLabel, empty }) {
                 <td>
                   <span className={`yds-bs__pill yds-bs__pill--${row.signal.pill}`}>{row.signal.label}</span>
                 </td>
-                <td>—</td>
+                <td className={returnTone(row.returnLabel)}>{row.returnLabel || "—"}</td>
               </tr>
             ))
           ) : (
