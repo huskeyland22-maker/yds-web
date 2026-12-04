@@ -820,12 +820,15 @@
 .yds-cc__meta-line--stamp {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.35rem;
+  max-width: 100%;
   padding: 0.4rem 0.75rem;
   border-radius: 999px;
   border: 1px solid var(--cc-border);
   background: rgba(15, 15, 34, 0.7);
   font-size: 0.78rem;
+  line-height: 1.35;
 }
 
 .yds-cc__meta-line--stamp strong {

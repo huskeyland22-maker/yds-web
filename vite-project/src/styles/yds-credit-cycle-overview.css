@@ -419,10 +419,9 @@
   display: none;
 }
 
+/* 헤더 ⏱ 스탬프와 다이얼 숫자 겹침 방지 — 게이지 안 asOf 숨김 */
 .yds-cco__gauge-wrap .yds-pos-gauge__asof {
-  text-align: center;
-  color: var(--cco-muted);
-  font-size: 0.78rem;
+  display: none;
 }
 
 .yds-cco__gauge-wrap .yds-pos-gauge__dial {

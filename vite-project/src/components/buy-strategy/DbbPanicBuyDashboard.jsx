@@ -352,7 +352,15 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
     <div className="yds-bs-dash" aria-label="저점 매수 종합 대시보드">
       <section className="yds-bs-dash__row yds-bs-dash__row--top">
         <article className="yds-bs__card yds-bs-dash__panic">
-          <h2>시장 패닉 지수</h2>
+          <div className="yds-bs-dash__panic-head">
+            <h2>시장 패닉 지수</h2>
+            <p className="yds-bs-dial__asof" title="관측 기준일">
+              <span className="yds-bs-dial__clock" aria-hidden>
+                ⏱
+              </span>
+              <span>{panic.asOf || gaugeModel?.asOf || "—"}</span>
+            </p>
+          </div>
           <div className="yds-bs-dial" data-ready={gaugeModel?.ready ? "true" : "false"}>
             <div
               className="yds-bs-dial__arc"
@@ -368,7 +376,6 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
             </div>
           </div>
           <p className="yds-bs-dash__blurb">{gaugeModel?.stageBlurb || gaugeModel?.emptyHint || "점수 확인 중"}</p>
-          <PanicV2TrendPanel refreshKey={panicTrendRefreshKey} />
         </article>
 
         <article className="yds-bs__card yds-bs-dash__credit">
@@ -394,6 +401,12 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
               <span>개별 종목</span>
             </button>
           </div>
+        </article>
+      </section>
+
+      <section className="yds-bs-dash__row yds-bs-dash__row--trend" aria-label="패닉 역사 분석">
+        <article className="yds-bs__card yds-bs-dash__trend-card">
+          <PanicV2TrendPanel refreshKey={panicTrendRefreshKey} />
         </article>
       </section>
 
