@@ -15,66 +15,43 @@ import {
 import {
   PANIC_CORE3_BLOCK_TEMPLATE,
   coerceMetricValue,
-  parseMetricPasteText,
+  parsePanicThreeLineMetrics,
 } from "./parseMetricPaste.js"
 import { panicDataFromHubMetrics } from "./resolveLatestPanicMetrics.js"
 
 const REQUIRED = ["vix", "fearGreed", "putCall"]
 
-function block(putCallLine) {
-  return `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-📊 패닉 지수 | 2026-12-03
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-① VIX                 18.38
-② CNN Fear & Greed       32
-③ ${putCallLine}
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`
-}
-
-test("mobile template shows Cboe Total P/C example 0.89", () => {
-  assert.match(PANIC_CORE3_BLOCK_TEMPLATE, /Cboe Total P\/C/)
-  assert.match(PANIC_CORE3_BLOCK_TEMPLATE, /0\.89/)
-  const parsed = parseMetricPasteText(PANIC_CORE3_BLOCK_TEMPLATE, REQUIRED)
-  assert.equal(parsed.data.putCall, 0.89)
-  assert.equal(parsed.data.vix, 18.38)
-  assert.equal(parsed.data.fearGreed, 32)
+test("mobile and PC share the three-line numeric template", () => {
+  assert.equal(PANIC_CORE3_BLOCK_TEMPLATE, "18.46\n47\n0.80")
+  const parsed = parsePanicThreeLineMetrics(PANIC_CORE3_BLOCK_TEMPLATE, REQUIRED)
+  assert.equal(parsed.data.putCall, 0.8)
+  assert.equal(parsed.data.vix, 18.46)
+  assert.equal(parsed.data.fearGreed, 47)
   assert.deepEqual(parsed.errors, [])
 })
 
-test("0.89 stays 0.89 through parse, and a date is not stored as Put/Call", () => {
+test("0.89 stays 0.89 through coerce and three-line parse", () => {
   assert.equal(coerceMetricValue("0.89"), 0.89)
   assert.equal(coerceMetricValue(0.89), 0.89)
   assert.equal(coerceMetricValue(11), 11)
   assert.equal(coerceMetricValue(12), 12)
 
-  const plain = parseMetricPasteText(block("Cboe Total P/C       0.89"), REQUIRED)
+  const plain = parsePanicThreeLineMetrics("18.38\n32\n0.89", REQUIRED)
   assert.equal(plain.data.putCall, 0.89)
   assert.equal(plain.data.vix, 18.38)
   assert.equal(plain.data.fearGreed, 32)
 
-  const december = parseMetricPasteText(block("Cboe Total P/C       12/01/2026 0.89"), REQUIRED)
-  assert.equal(december.data.putCall, 0.89)
-  assert.equal(december.errors.length, 0)
-
-  const november = parseMetricPasteText(block("Cboe Total P/C       11/20 0.98"), REQUIRED)
-  assert.equal(november.data.putCall, 0.98)
-
-  const change = parseMetricPasteText(block("Cboe Total P/C       0.89 +12%"), REQUIRED)
-  assert.equal(change.data.putCall, 0.89)
+  const withBlanks = parsePanicThreeLineMetrics("\n18.38\n\n32\n0.89\n", REQUIRED)
+  assert.equal(withBlanks.data.putCall, 0.89)
 })
 
-test("two unmarked Put/Call numbers are an error, and 11 or 12 is not rescaled", () => {
-  const mixed = parseMetricPasteText(block("Cboe Total P/C       0.89 12"), REQUIRED)
-  assert.equal(mixed.data.putCall, null)
+test("labeled or multi-value lines are rejected", () => {
+  const labeled = parsePanicThreeLineMetrics("Cboe Total P/C 0.89\n32\n0.80", REQUIRED)
+  assert.equal(labeled.ok, false)
+
+  const mixed = parsePanicThreeLineMetrics("18.38\n32\n0.89 12", REQUIRED)
   assert.equal(mixed.ok, false)
-  assert.match(mixed.errors.join("\n"), /Cboe Total P\/C/)
-
-  const eleven = parseMetricPasteText(block("Cboe Total P/C       11"), REQUIRED)
-  assert.equal(eleven.data.putCall, 11)
-  assert.equal(eleven.errors.length, 0)
-
-  const twelve = parseMetricPasteText(block("Cboe Total P/C       12"), REQUIRED)
-  assert.equal(twelve.data.putCall, 12)
+  assert.equal(mixed.data.putCall, null)
 })
 
 test("save payload and latest read keep put_call 0.89, and the PC mapping shows 0.89", () => {

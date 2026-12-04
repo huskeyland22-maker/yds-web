@@ -106,9 +106,8 @@ import {
   coerceMetricValue,
   emptyMetricPasteResult,
   formatMetricValueForDisplay,
-  PANIC_NINE_BLOCK_TEMPLATE,
-  parseMetricPasteText,
-  safeNormalizeMetricPasteForTextarea,
+  PANIC_CORE3_BLOCK_TEMPLATE,
+  parsePanicThreeLineMetrics,
 } from "./utils/parseMetricPaste.js"
 import { getToastChannel, toast } from "./utils/toast.js"
 import { formatSaveErrorForUi, logSaveError } from "./utils/errorMessage.js"
@@ -117,9 +116,9 @@ import { formatSaveErrorForUi, logSaveError } from "./utils/errorMessage.js"
 
 /** Panic Index 핵심 3지표 (VIX·CNN·P/C) — BofA/HY는 보조·선택 */
 const METRIC_DEFS = [
-  { key: "vix", label: "VIX", source: "네이버" },
-  { key: "fearGreed", label: "CNN Fear & Greed", source: "CNN 공식" },
-  { key: "putCall", label: "Cboe Total P/C", source: "Cboe" },
+  { key: "vix", label: "VIX", source: "1번째 줄" },
+  { key: "fearGreed", label: "CNN Fear & Greed", source: "2번째 줄" },
+  { key: "putCall", label: "Put/Call Ratio", source: "3번째 줄" },
 ]
 const METRIC_KEYS = ["vix", "fearGreed", "putCall"]
 const APP_BUILD_ID = import.meta.env.VITE_APP_BUILD_ID ?? "dev"
@@ -128,7 +127,7 @@ const PWA_RESUME_RELOAD_COOLDOWN_MS = 10_000
 const PANIC_TEXT_DRAFT_KEY = "yds-panic-text-draft-v1"
 const INPUT_PANEL_CLOSE_MS = 220
 const SAVE_SUCCESS_TOAST_MS = 2000
-const PANIC_TEXT_PLACEHOLDER = PANIC_NINE_BLOCK_TEMPLATE
+const PANIC_TEXT_PLACEHOLDER = PANIC_CORE3_BLOCK_TEMPLATE
 const REQUIRED_KEYS = ["vix", "fearGreed", "putCall"]
 
 const FIELD_LABELS = {
@@ -182,7 +181,7 @@ function forceResumeReloadWithCooldown() {
 
 function parseTextPanicData(text) {
   try {
-    return parseMetricPasteText(text, REQUIRED_KEYS)
+    return parsePanicThreeLineMetrics(text, REQUIRED_KEYS)
   } catch (err) {
     console.warn("[parseTextPanicData]", err)
     return emptyMetricPasteResult(REQUIRED_KEYS)
@@ -625,13 +624,6 @@ function App() {
       return emptyMetricPasteResult(REQUIRED_KEYS)
     }
   }, [inputText])
-
-  useEffect(() => {
-    const d = parseResult?.tradeDate
-    if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
-      setHistoryTradeDate(d)
-    }
-  }, [parseResult?.tradeDate])
 
   const parsedData = parseResult?.data ?? emptyMetricPasteResult(REQUIRED_KEYS).data
   const missingRequired = Array.isArray(parseResult?.missingRequired) ? parseResult.missingRequired : REQUIRED_KEYS
@@ -1938,7 +1930,7 @@ function App() {
               <div className="min-w-0">
                 <h3 className="m-0 text-[15px] font-semibold tracking-tight text-slate-50">시장 지표 입력</h3>
                 <p className="m-0 mt-1 text-[11px] leading-snug text-slate-500">
-                  VIX · CNN Fear &amp; Greed · Cboe Total P/C. Put/Call은 Cboe 원본 비율만 입력합니다. 예: 0.89
+                  날짜를 고른 뒤 숫자 3줄만 입력합니다. 1줄 VIX · 2줄 CNN Fear &amp; Greed · 3줄 Put/Call Ratio
                 </p>
               </div>
               <button
@@ -1991,44 +1983,17 @@ function App() {
               <textarea
                 ref={textareaRef}
                 value={inputText}
-                onPaste={(e) => {
-                  try {
-                    const pasted = e.clipboardData?.getData?.("text/plain") ?? ""
-                    if (!pasted.trim()) return
-                    const { ok, text: normalized } = safeNormalizeMetricPasteForTextarea(pasted)
-                    if (!ok) {
-                      toast.error("입력 형식을 확인해주세요")
-                      return
-                    }
-                    if (normalized === pasted) return
-                    e.preventDefault()
-                    const el = textareaRef.current
-                    const start = Number(el?.selectionStart ?? inputText.length)
-                    const end = Number(el?.selectionEnd ?? inputText.length)
-                    const next = `${inputText.slice(0, start)}${normalized}${inputText.slice(end)}`
-                    setInputText(next)
-                    if (inputError) setInputError("")
-                    requestAnimationFrame(() => {
-                      try {
-                        if (!el) return
-                        const pos = start + String(normalized).length
-                        el.selectionStart = pos
-                        el.selectionEnd = pos
-                      } catch {
-                        // ignore
-                      }
-                    })
-                  } catch (err) {
-                    console.warn("[onPaste]", err)
-                    toast.error("입력 형식을 확인해주세요")
-                  }
-                }}
                 onChange={(e) => {
                   setInputText(e.target.value)
                   if (inputError) setInputError("")
                 }}
                 placeholder={PANIC_TEXT_PLACEHOLDER}
-                className="min-h-[10rem] w-full flex-1 resize-none rounded-lg border border-white/[0.08] bg-slate-950/80 px-3 py-2.5 font-mono text-[12px] leading-relaxed text-slate-200 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35),inset_0_1px_12px_rgba(0,0,0,0.25)] outline-none ring-violet-500/0 transition placeholder:text-slate-600 focus:border-violet-500/35 focus:shadow-[inset_0_0_20px_rgba(124,58,237,0.06),0_0_0_1px_rgba(167,139,250,0.2)] focus:ring-1 focus:ring-violet-500/30"
+                inputMode="decimal"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                enterKeyHint="done"
+                className="min-h-[10rem] w-full flex-1 resize-none rounded-lg border border-white/[0.08] bg-slate-950/80 px-3 py-2.5 font-mono text-[16px] leading-relaxed text-slate-200 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35),inset_0_1px_12px_rgba(0,0,0,0.25)] outline-none ring-violet-500/0 transition placeholder:text-slate-600 focus:border-violet-500/35 focus:shadow-[inset_0_0_20px_rgba(124,58,237,0.06),0_0_0_1px_rgba(167,139,250,0.2)] focus:ring-1 focus:ring-violet-500/30 sm:text-[12px]"
                 spellCheck={false}
               />
             </div>

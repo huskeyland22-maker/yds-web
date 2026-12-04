@@ -137,14 +137,90 @@ function compilePasteRegexes() {
     /(?:회복|주의|안정|탐욕|공포|과열|낙관|흔들림|패닉|극단|위험|급등|🟢|🟡|🔴|⚪)\b/giu
 }
 
-/** AI 입력 고정 포맷 — Panic Index 핵심 3지표. Cboe Total P/C는 원본 비율. */
-export const PANIC_CORE3_BLOCK_TEMPLATE = `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-📊 패닉 지수 | YYYY-MM-DD
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-① VIX                 18.38
-② CNN Fear & Greed       32
-③ Cboe Total P/C       0.89
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`
+/**
+ * PRO 입력 예시 — 줄바꿈 숫자 3개만.
+ * 1줄 VIX / 2줄 CNN Fear & Greed / 3줄 Put/Call Ratio
+ */
+export const PANIC_CORE3_BLOCK_TEMPLATE = `18.46
+47
+0.80`
+
+/**
+ * 숫자 3줄 입력 → vix / fearGreed / putCall.
+ * PC·모바일 공통. 지표명·번호·날짜 줄은 받지 않는다.
+ * @param {unknown} text
+ * @param {string[]} [requiredKeys]
+ */
+export function parsePanicThreeLineMetrics(text, requiredKeys = ["vix", "fearGreed", "putCall"]) {
+  const empty = emptyMetricPasteResult(requiredKeys)
+  try {
+    const lines = String(text ?? "")
+      .split(/\r\n|\n|\r/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+
+    if (!lines.length) return empty
+
+    if (lines.length !== 3) {
+      return {
+        ...empty,
+        ok: false,
+        errors: [`숫자 3줄이 필요합니다. 현재 ${lines.length}줄입니다.`],
+        missingRequired: Array.isArray(requiredKeys) ? [...requiredKeys] : ["vix", "fearGreed", "putCall"],
+      }
+    }
+
+    const order = [
+      { key: "vix", label: "VIX" },
+      { key: "fearGreed", label: "CNN Fear & Greed" },
+      { key: "putCall", label: "Put/Call Ratio" },
+    ]
+    const data = { ...empty.data }
+    /** @type {string[]} */
+    const errors = []
+    /** @type {string[]} */
+    const missingRequired = []
+
+    for (let i = 0; i < order.length; i += 1) {
+      const { key, label } = order[i]
+      const line = lines[i]
+      if (/[A-Za-z가-힣①-⑨]/.test(line) || /\d{4}-\d{2}-\d{2}/.test(line) || /\d{1,2}\/\d{1,2}/.test(line)) {
+        errors.push(`${i + 1}번째 줄(${label})은 숫자만 입력하세요.`)
+        missingRequired.push(key)
+        continue
+      }
+      if (line.includes(",")) {
+        errors.push(`${i + 1}번째 줄(${label})에 쉼표가 있습니다. 숫자만 입력하세요.`)
+        missingRequired.push(key)
+        continue
+      }
+      if (!/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(line)) {
+        errors.push(`${i + 1}번째 줄(${label})은 숫자 하나만 입력하세요.`)
+        missingRequired.push(key)
+        continue
+      }
+      const value = coerceMetricValue(line)
+      if (value == null) {
+        errors.push(`${i + 1}번째 줄(${label})이 숫자가 아닙니다.`)
+        missingRequired.push(key)
+        continue
+      }
+      data[key] = value
+    }
+
+    return {
+      data,
+      missingRequired,
+      hitCount: order.length - missingRequired.length,
+      ok: errors.length === 0 && missingRequired.length === 0,
+      tradeDate: null,
+      errors,
+    }
+  } catch (err) {
+    console.warn("[parsePanicThreeLineMetrics]", err)
+    return emptyMetricPasteResult(requiredKeys)
+  }
+}
 
 /** @deprecated alias — 핵심 3지표 템플릿 */
 export const PANIC_CORE5_BLOCK_TEMPLATE = PANIC_CORE3_BLOCK_TEMPLATE
