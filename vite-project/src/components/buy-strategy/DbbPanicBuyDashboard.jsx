@@ -16,6 +16,7 @@ import {
   readDbbSignalDailyHistory,
   saveDbbSignalDay,
 } from "../../utils/dbbSignalDailyHistory.js"
+import PanicV2TrendPanel from "./PanicV2TrendPanel.jsx"
 import {
   applyEquityDailyBottomBuyAccess,
   fetchEquityDailyBottomBuy,
@@ -345,6 +346,8 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
           ? "패닉지수 입력이 부족해 판단 유보입니다."
           : "패닉 분할매수 대기 구간입니다."
 
+  const panicTrendRefreshKey = `${Array.isArray(panic.history) ? panic.history.length : 0}:${panic.asOf || ""}:${panic.score ?? "x"}`
+
   return (
     <div className="yds-bs-dash" aria-label="저점 매수 종합 대시보드">
       <section className="yds-bs-dash__row yds-bs-dash__row--top">
@@ -365,6 +368,7 @@ export default function DbbPanicBuyDashboard({ onOpenTab }) {
             </div>
           </div>
           <p className="yds-bs-dash__blurb">{gaugeModel?.stageBlurb || gaugeModel?.emptyHint || "점수 확인 중"}</p>
+          <PanicV2TrendPanel refreshKey={panicTrendRefreshKey} />
         </article>
 
         <article className="yds-bs__card yds-bs-dash__credit">

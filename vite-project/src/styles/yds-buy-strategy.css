@@ -723,6 +723,94 @@
   color: var(--bs-muted);
 }
 
+.yds-bs-panic-trend {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.yds-bs-panic-trend__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+.yds-bs-panic-trend__title {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.yds-bs-panic-trend__ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.yds-bs-panic-trend__ranges button {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 0.35rem;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.68rem;
+  line-height: 1;
+  padding: 0.28rem 0.42rem;
+  cursor: pointer;
+}
+
+.yds-bs-panic-trend__ranges button.is-active {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(124, 58, 237, 0.16);
+  color: #e9d5ff;
+}
+
+.yds-bs-panic-trend__chart {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.yds-bs-panic-trend__chart svg {
+  width: 100%;
+  height: 4.25rem;
+  display: block;
+}
+
+.yds-bs-panic-trend__line {
+  fill: none;
+  stroke: #a78bfa;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.yds-bs-panic-trend__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  color: var(--bs-muted);
+  font-size: 0.68rem;
+}
+
+.yds-bs-panic-trend__meta strong {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.yds-bs-panic-trend__gaps {
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: #fbbf24;
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
 .yds-bs-dial__read span {
   display: block;
   margin-top: 0.2rem;
